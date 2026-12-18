@@ -353,6 +353,20 @@
       web.className = "yt-frame";
       web.src = url;
       container.appendChild(web);
+      // QR code of the address, so people can open it on their own device if the page refuses to display here
+      var qr = document.createElement("div");
+      qr.style.cssText = "position:fixed;right:12px;bottom:12px;background:#fff;padding:6px;border-radius:6px;text-align:center;z-index:5;";
+      var qrImg = document.createElement("img");
+      qrImg.src = "https://api.qrserver.com/v1/create-qr-code/?size=140x140&margin=4&data=" + encodeURIComponent(url);
+      qrImg.width = 140;
+      qrImg.height = 140;
+      qrImg.alt = "QR code for " + url;
+      var qrText = document.createElement("div");
+      qrText.style.cssText = "font:11px sans-serif;color:#000;max-width:140px;word-break:break-all;";
+      qrText.innerText = url;
+      qr.appendChild(qrImg);
+      qr.appendChild(qrText);
+      container.appendChild(qr);
     }
     else if (type === "youtube") {
       var ytId = extractYouTubeID(content);
@@ -525,7 +539,7 @@
 
     box.innerHTML = "";
     if (names.length === 0) {
-      box.innerText = "No whiteboards yet. Type a name above to create one.";
+      box.innerText = "No whiteboards yet. Open a tablet with ?board=<name> to create one.";
       return;
     }
     for (k = 0; k < names.length; k++) {
