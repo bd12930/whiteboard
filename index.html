@@ -51,10 +51,6 @@
     <label>Secret PIN</label>
     <input type="password" id="pin-input" inputmode="numeric" placeholder="Enter PIN">
 
-    <label>Whiteboard Name (blank = main)</label>
-    <input type="text" id="board-input" list="board-list" placeholder="main" autocomplete="off">
-    <datalist id="board-list"></datalist>
-
     <label>Whiteboards (tick one or more; green dot = tablet active)</label>
     <div id="board-checks" class="board-list-box">Loading...</div>
 
@@ -122,6 +118,7 @@
   var shownText = null;     // post's own text color (null = auto)
   var waitLevel = 0;        // 0 = normal, 1 = yellow (3 min no reply), 2 = red (5 min no reply)
   var isPostMode = /[?&]post=1(&|$)/.test(window.location.search);
+  var DEFAULT_BOARD = "main"; // used when no board is ticked on the phone
   var BOARD = boardFromUrl(); // display: which whiteboard this tablet shows (?board=Stephen)
   var DEVICE_ID = getDeviceId(); // this tablet's id, kept in localStorage
   var tabletRows = [];           // phone: latest tablet status from device_status
@@ -142,9 +139,6 @@
     // Remember PIN on your phone browser
     var savedPin = localStorage.getItem("wb_pin");
     if (savedPin) document.getElementById("pin-input").value = savedPin;
-    var savedBoard = localStorage.getItem("wb_board");
-    if (savedBoard) document.getElementById("board-input").value = savedBoard;
-    loadBoardNames();
     loadTablets();
     setInterval(loadTablets, 10000);
   } else {
@@ -187,26 +181,6 @@
   function boardFromUrl() {
     var m = /[?&]board=([^&]*)/.exec(window.location.search);
     return cleanBoardName(m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : "");
-  }
-
-  function postBoardName() {
-    return cleanBoardName(document.getElementById("board-input").value);
-  }
-
-  // Fill the phone's board name suggestions with the boards that already exist
-  function loadBoardNames() {
-    ajax("GET", SUPABASE_URL + "/rest/v1/board?select=name", null, function(err, rows) {
-      if (err || !rows) return;
-      var list = document.getElementById("board-list");
-      list.innerHTML = "";
-      for (var i = 0; i < rows.length; i++) {
-        if (rows[i].name) {
-          var o = document.createElement("option");
-          o.value = rows[i].name;
-          list.appendChild(o);
-        }
-      }
-    });
   }
 
   function toggleInputs() {
@@ -585,7 +559,7 @@
   // Boards to send to: the ticked boards, or the name box if none is ticked
   function targetBoards() {
     var names = selectedBoards();
-    return names.length ? names : [postBoardName()];
+    return names.length ? names : [DEFAULT_BOARD];
   }
 
   // --- MOBILE UPLOAD LOGIC ---
@@ -624,7 +598,6 @@
     }
 
     localStorage.setItem("wb_pin", pin);
-    localStorage.setItem("wb_board", postBoardName());
     btn.disabled = true;
     setStatus("Updating...", false);
 
@@ -676,7 +649,6 @@
     if (!confirm("Clear the whiteboard for everyone?")) return;
 
     localStorage.setItem("wb_pin", pin);
-    localStorage.setItem("wb_board", postBoardName());
     document.getElementById("clear-btn").disabled = true;
     setStatus("Clearing...", false);
     var color = document.getElementById("color-select").value;
@@ -691,7 +663,6 @@
     }
 
     localStorage.setItem("wb_pin", pin);
-    localStorage.setItem("wb_board", postBoardName());
     document.getElementById("beep-btn").disabled = true;
     setStatus("Beeping...", false);
 
