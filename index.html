@@ -30,6 +30,11 @@
   button { background: #2563eb; border: none; font-weight: bold; margin-top: 20px; cursor: pointer; }
   button:disabled { background: #555; }
   #status { margin-top: 14px; font-size: 14px; text-align: center; }
+  .tablet-list { font-size: 14px; line-height: 1.7; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 10px 12px; }
+  .tablet-on { color: #4ade80; }
+  .tablet-off { color: #888; }
+  .check-row { display: flex; align-items: center; gap: 10px; color: #fff; font-size: 16px; margin: 16px 0 0; }
+  .check-row input[type="checkbox"] { width: 22px; height: 22px; margin: 0; }
 </style>
 </head>
 <body>
@@ -49,6 +54,9 @@
     <label>Whiteboard Name (blank = main)</label>
     <input type="text" id="board-input" list="board-list" placeholder="main" autocomplete="off">
     <datalist id="board-list"></datalist>
+
+    <label>Tablets (live status)</label>
+    <div id="tablet-list" class="tablet-list">Loading...</div>
 
     <label>Content Type</label>
     <select id="type-select" onchange="toggleInputs()">
@@ -94,6 +102,8 @@
     <label>Feedback Buttons (comma-separated, leave blank for none)</label>
     <input type="text" id="options-input" placeholder="Yes, No, 1, 2">
 
+    <label class="check-row"><input type="checkbox" id="all-tablets"> Send to all active tablets (ignores name box)</label>
+
     <button id="send-btn" onclick="publish()">Update Whiteboard</button>
     <button id="clear-btn" onclick="clearBoard()" style="background:#b91c1c; margin-top:12px;">Clear Whiteboard</button>
     <button id="beep-btn" onclick="beepBoard()" style="background:#ca8a04; margin-top:12px;">Beep Display</button>
@@ -115,6 +125,8 @@
   var waitLevel = 0;        // 0 = normal, 1 = yellow (3 min no reply), 2 = red (5 min no reply)
   var isPostMode = /[?&]post=1(&|$)/.test(window.location.search);
   var BOARD = boardFromUrl(); // display: which whiteboard this tablet shows (?board=Stephen)
+  var DEVICE_ID = getDeviceId(); // this tablet's id, kept in localStorage
+  var tabletRows = [];           // phone: latest tablet status from device_status
 
   var COLORS = {
     black:  { bg: "#111111", fg: "#ffffff" },
@@ -135,6 +147,8 @@
     var savedBoard = localStorage.getItem("wb_board");
     if (savedBoard) document.getElementById("board-input").value = savedBoard;
     loadBoardNames();
+    loadTablets();
+    setInterval(loadTablets, 10000);
   } else {
     // Browsers only allow sound after a tap, so unlock audio on the first touch/click
     document.addEventListener("touchstart", unlockAudio);
@@ -144,6 +158,26 @@
     setInterval(fetchBoard, 3000);
     // Check every second for "no response" reminders (beeps and color changes)
     setInterval(checkWaiting, 1000);
+    // Register this tablet with the phone and keep it marked as active
+    heartbeat();
+    setInterval(heartbeat, 30000);
+  }
+
+  // Each tablet keeps a random id in localStorage so it registers under the same name
+  function getDeviceId() {
+    var id = localStorage.getItem("wb_device");
+    if (!id) {
+      id = "tab-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1000000000).toString(36);
+      localStorage.setItem("wb_device", id);
+    }
+    return id;
+  }
+
+  // Tell Supabase this tablet is alive and which whiteboard it shows
+  function heartbeat() {
+    ajax("POST", SUPABASE_URL + "/rest/v1/rpc/device_heartbeat",
+      { p_device: DEVICE_ID, p_board: BOARD },
+      function() {});
   }
 
   // Board names are trimmed and lower-cased. Blank means the default board "main".
@@ -481,6 +515,48 @@
     return (match && match[2].length === 11) ? match[2] : url;
   }
 
+  // --- TABLET LIST (phone) ---
+  function ageText(sec) {
+    if (sec < 60) return sec + "s ago";
+    if (sec < 3600) return Math.floor(sec / 60) + " min ago";
+    return Math.floor(sec / 3600) + " h ago";
+  }
+
+  function loadTablets() {
+    ajax("GET", SUPABASE_URL + "/rest/v1/device_status?select=*&order=board_name.asc", null, function(err, rows) {
+      var box = document.getElementById("tablet-list");
+      if (err) {
+        box.innerText = "Could not load tablets (" + err.message + ")";
+        return;
+      }
+      tabletRows = rows || [];
+      box.innerHTML = "";
+      if (tabletRows.length === 0) {
+        box.innerText = "No tablets have connected yet.";
+        return;
+      }
+      for (var i = 0; i < tabletRows.length; i++) {
+        var r = tabletRows[i];
+        var line = document.createElement("div");
+        line.className = r.active ? "tablet-on" : "tablet-off";
+        line.innerText = (r.active ? "● " : "○ ") + r.board_name + " — " +
+          (r.active ? "active" : "offline") + " (seen " + ageText(r.seconds_ago) + ")";
+        box.appendChild(line);
+      }
+    });
+  }
+
+  // Boards to send to: the name box, or every board with an active tablet
+  function targetBoards() {
+    if (!document.getElementById("all-tablets").checked) return [postBoardName()];
+    var names = [];
+    for (var i = 0; i < tabletRows.length; i++) {
+      var r = tabletRows[i];
+      if (r.active && names.indexOf(r.board_name) === -1) names.push(r.board_name);
+    }
+    return names;
+  }
+
   // --- MOBILE UPLOAD LOGIC ---
   function setStatus(msg, isError) {
     var status = document.getElementById("status");
@@ -588,59 +664,59 @@
     document.getElementById("beep-btn").disabled = true;
     setStatus("Beeping...", false);
 
-    fetch(SUPABASE_URL + "/rest/v1/rpc/beep_board", {
-      method: "POST",
-      headers: {
-        "apikey": SUPABASE_KEY,
-        "Authorization": "Bearer " + SUPABASE_KEY,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({ pin_input: pin, board_name: postBoardName() })
-    })
-    .then(function(res) {
-      if (!res.ok) throw new Error("Server error " + res.status);
-      return res.json();
-    })
-    .then(function(ok) {
-      if (ok === true) {
-        setStatus("Beep sent!", false);
-      } else {
-        setStatus("Wrong PIN!", true);
-      }
-      resetButtons();
-    })
-    .catch(function(err) {
-      setStatus("Error: " + err.message, true);
-      resetButtons();
-    });
+    sendAndReport("beep_board", function(board) {
+      return { pin_input: pin, board_name: board };
+    }, "Beep sent!");
   }
 
   function saveToTable(pin, type, content, color, options, successMsg) {
     var textColor = document.getElementById("text-color-select").value || null;
-    fetch(SUPABASE_URL + "/rest/v1/rpc/post_board", {
-      method: "POST",
-      headers: {
-        "apikey": SUPABASE_KEY,
-        "Authorization": "Bearer " + SUPABASE_KEY,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
+    return sendAndReport("post_board", function(board) {
+      return {
         pin_input: pin,
-        board_name: postBoardName(),
+        board_name: board,
         new_type: type,
         new_content: content,
         new_color: color,
         new_text_color: textColor,
         new_options: options
-      })
+      };
+    }, successMsg);
+  }
+
+  // One RPC call to the server; resolves with the parsed JSON result
+  function rpcCall(fn, body) {
+    return fetch(SUPABASE_URL + "/rest/v1/rpc/" + fn, {
+      method: "POST",
+      headers: {
+        "apikey": SUPABASE_KEY,
+        "Authorization": "Bearer " + SUPABASE_KEY,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(body)
     })
     .then(function(res) {
       if (!res.ok) throw new Error("Server error " + res.status);
       return res.json();
-    })
-    .then(function(isValid) {
-      if (isValid === true) {
-        setStatus(successMsg || "Whiteboard updated!", false);
+    });
+  }
+
+  // Sends the same action to every target board; ok only if every board accepted it
+  function sendAndReport(fn, makeBody, successMsg) {
+    var boards = targetBoards();
+    if (boards.length === 0) {
+      setStatus("No active tablets to send to.", true);
+      resetButtons();
+      return Promise.resolve();
+    }
+    return Promise.all(boards.map(function(board) {
+      return rpcCall(fn, makeBody(board));
+    }))
+    .then(function(results) {
+      var allOk = results.every(function(r) { return r === true; });
+      if (allOk) {
+        var where = document.getElementById("all-tablets").checked ? " (" + boards.join(", ") + ")" : "";
+        setStatus((successMsg || "Whiteboard updated!") + where, false);
       } else {
         setStatus("Wrong PIN!", true);
       }
