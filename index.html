@@ -191,7 +191,7 @@
 
         // Beep requested from the phone (does not change the post)
         var beepAt = row.beep_at || null;
-        if (beepReady && beepAt !== lastBeep) playChime();
+        if (beepReady && beepAt !== lastBeep) playBeepRepeat();
         lastBeep = beepAt;
         beepReady = true;
 
@@ -352,6 +352,25 @@
       osc.start(start);
       osc.stop(start + 0.4);
     });
+  }
+
+  // Beep from the phone's "Beep Display" button: short tone repeated 5 times
+  function playBeepRepeat() {
+    if (!audioCtx || audioCtx.state !== "running") return;
+    var t = audioCtx.currentTime;
+    for (var i = 0; i < 5; i++) {
+      var start = t + i * 0.5;
+      var osc = audioCtx.createOscillator();
+      var gain = audioCtx.createGain();
+      osc.frequency.value = 880;
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.3, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.25);
+      osc.start(start);
+      osc.stop(start + 0.25);
+    }
   }
 
   function extractYouTubeID(url) {
