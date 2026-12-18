@@ -30,11 +30,11 @@
   button { background: #2563eb; border: none; font-weight: bold; margin-top: 20px; cursor: pointer; }
   button:disabled { background: #555; }
   #status { margin-top: 14px; font-size: 14px; text-align: center; }
-  .tablet-list { font-size: 14px; line-height: 1.7; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 10px 12px; }
-  .tablet-on { color: #4ade80; }
-  .tablet-off { color: #888; }
-  .check-row { display: flex; align-items: center; gap: 10px; color: #fff; font-size: 16px; margin: 16px 0 0; }
-  .check-row input[type="checkbox"] { width: 22px; height: 22px; margin: 0; }
+  .board-list-box { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 6px 12px; }
+  .board-check { display: flex; align-items: center; gap: 10px; padding: 8px 0; color: #fff; font-size: 16px; }
+  .board-check input[type="checkbox"] { width: 22px; height: 22px; margin: 0; }
+  .dot-on { color: #22c55e; font-size: 18px; }
+  .dot-off { color: #555; font-size: 18px; }
 </style>
 </head>
 <body>
@@ -55,8 +55,8 @@
     <input type="text" id="board-input" list="board-list" placeholder="main" autocomplete="off">
     <datalist id="board-list"></datalist>
 
-    <label>Tablets (live status)</label>
-    <div id="tablet-list" class="tablet-list">Loading...</div>
+    <label>Whiteboards (tick one or more; green dot = tablet active)</label>
+    <div id="board-checks" class="board-list-box">Loading...</div>
 
     <label>Content Type</label>
     <select id="type-select" onchange="toggleInputs()">
@@ -101,8 +101,6 @@
 
     <label>Feedback Buttons (comma-separated, leave blank for none)</label>
     <input type="text" id="options-input" placeholder="Yes, No, 1, 2">
-
-    <label class="check-row"><input type="checkbox" id="all-tablets"> Send to all active tablets (ignores name box)</label>
 
     <button id="send-btn" onclick="publish()">Update Whiteboard</button>
     <button id="clear-btn" onclick="clearBoard()" style="background:#b91c1c; margin-top:12px;">Clear Whiteboard</button>
@@ -515,46 +513,79 @@
     return (match && match[2].length === 11) ? match[2] : url;
   }
 
-  // --- TABLET LIST (phone) ---
-  function ageText(sec) {
-    if (sec < 60) return sec + "s ago";
-    if (sec < 3600) return Math.floor(sec / 60) + " min ago";
-    return Math.floor(sec / 3600) + " h ago";
-  }
-
+  // --- WHITEBOARD LIST with live status (phone) ---
+  // Rebuilds the checkbox list, keeping whatever was ticked before
   function loadTablets() {
-    ajax("GET", SUPABASE_URL + "/rest/v1/device_status?select=*&order=board_name.asc", null, function(err, rows) {
-      var box = document.getElementById("tablet-list");
+    ajax("GET", SUPABASE_URL + "/rest/v1/device_status?select=*", null, function(err, rows) {
       if (err) {
-        box.innerText = "Could not load tablets (" + err.message + ")";
+        document.getElementById("board-checks").innerText = "Could not load whiteboards (" + err.message + ")";
         return;
       }
       tabletRows = rows || [];
-      box.innerHTML = "";
-      if (tabletRows.length === 0) {
-        box.innerText = "No tablets have connected yet.";
-        return;
-      }
-      for (var i = 0; i < tabletRows.length; i++) {
-        var r = tabletRows[i];
-        var line = document.createElement("div");
-        line.className = r.active ? "tablet-on" : "tablet-off";
-        line.innerText = (r.active ? "● " : "○ ") + r.board_name + " — " +
-          (r.active ? "active" : "offline") + " (seen " + ageText(r.seconds_ago) + ")";
-        box.appendChild(line);
-      }
+      ajax("GET", SUPABASE_URL + "/rest/v1/board?select=name", null, function(err2, boards) {
+        renderBoardList(err2 ? [] : (boards || []));
+      });
     });
   }
 
-  // Boards to send to: the name box, or every board with an active tablet
-  function targetBoards() {
-    if (!document.getElementById("all-tablets").checked) return [postBoardName()];
+  function renderBoardList(boards) {
+    var box = document.getElementById("board-checks");
+    var ticked = {};
+    var old = box.querySelectorAll("input[type=checkbox]");
+    for (var i = 0; i < old.length; i++) {
+      if (old[i].checked) ticked[old[i].value] = true;
+    }
+
+    var active = {};
     var names = [];
-    for (var i = 0; i < tabletRows.length; i++) {
-      var r = tabletRows[i];
-      if (r.active && names.indexOf(r.board_name) === -1) names.push(r.board_name);
+    var k;
+    for (k = 0; k < tabletRows.length; k++) {
+      if (tabletRows[k].active) active[tabletRows[k].board_name] = true;
+      if (names.indexOf(tabletRows[k].board_name) === -1) names.push(tabletRows[k].board_name);
+    }
+    for (k = 0; k < boards.length; k++) {
+      if (boards[k].name && names.indexOf(boards[k].name) === -1) names.push(boards[k].name);
+    }
+    names.sort();
+
+    box.innerHTML = "";
+    if (names.length === 0) {
+      box.innerText = "No whiteboards yet. Type a name above to create one.";
+      return;
+    }
+    for (k = 0; k < names.length; k++) {
+      var row = document.createElement("label");
+      row.className = "board-check";
+      var cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.value = names[k];
+      cb.checked = !!ticked[names[k]];
+      var dot = document.createElement("span");
+      dot.className = active[names[k]] ? "dot-on" : "dot-off";
+      dot.innerText = "●";
+      var text = document.createElement("span");
+      text.innerText = names[k];
+      row.appendChild(cb);
+      row.appendChild(dot);
+      row.appendChild(text);
+      box.appendChild(row);
+    }
+  }
+
+  // Names ticked in the list
+  function selectedBoards() {
+    var names = [];
+    var boxes = document.getElementById("board-checks").querySelectorAll("input[type=checkbox]");
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i].checked) names.push(boxes[i].value);
     }
     return names;
+  }
+
+  // Boards to send to: the ticked boards, or the name box if none is ticked
+  function targetBoards() {
+    var names = selectedBoards();
+    return names.length ? names : [postBoardName()];
   }
 
   // --- MOBILE UPLOAD LOGIC ---
@@ -704,18 +735,13 @@
   // Sends the same action to every target board; ok only if every board accepted it
   function sendAndReport(fn, makeBody, successMsg) {
     var boards = targetBoards();
-    if (boards.length === 0) {
-      setStatus("No active tablets to send to.", true);
-      resetButtons();
-      return Promise.resolve();
-    }
     return Promise.all(boards.map(function(board) {
       return rpcCall(fn, makeBody(board));
     }))
     .then(function(results) {
       var allOk = results.every(function(r) { return r === true; });
       if (allOk) {
-        var where = document.getElementById("all-tablets").checked ? " (" + boards.join(", ") + ")" : "";
+        var where = selectedBoards().length > 1 ? " (" + boards.join(", ") + ")" : "";
         setStatus((successMsg || "Whiteboard updated!") + where, false);
       } else {
         setStatus("Wrong PIN!", true);
