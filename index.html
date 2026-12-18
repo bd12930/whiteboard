@@ -53,6 +53,7 @@
       <option value="youtube">YouTube Video Link</option>
       <option value="image">Picture / Animated GIF (Upload)</option>
       <option value="video">Video MP4 (Upload)</option>
+      <option value="website">Website (show a web page)</option>
     </select>
 
     <div id="text-input-group">
@@ -140,6 +141,9 @@
     if (type === "youtube") {
       document.getElementById("text-label").innerText = "Paste YouTube URL";
       document.getElementById("content-text").placeholder = "https://youtu.be...";
+    } else if (type === "website") {
+      document.getElementById("text-label").innerText = "Website Address";
+      document.getElementById("content-text").placeholder = "https://example.com";
     } else if (type === "list") {
       document.getElementById("text-label").innerText = "List Items (1 per line)";
       document.getElementById("content-text").placeholder = "Milk\nEggs\nBread";
@@ -252,6 +256,14 @@
       vid.muted = true;
       vid.setAttribute("playsinline", "true");
       container.appendChild(vid);
+    }
+    else if (type === "website") {
+      var url = content;
+      if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+      var web = document.createElement("iframe");
+      web.className = "yt-frame";
+      web.src = url;
+      container.appendChild(web);
     }
     else if (type === "youtube") {
       var ytId = extractYouTubeID(content);
