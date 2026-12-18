@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>Mini Whiteboard</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; background: #111; color: #fff; font-family: Arial, Helvetica, sans-serif; overflow: hidden; }
+  
+  /* Display View (Old Tablet) */
+  #display-view { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+  .big-text { font-size: 8vw; font-weight: bold; line-height: 1.2; word-wrap: break-word; max-width: 100%; }
+  .big-list { font-size: 4.5vw; text-align: left; line-height: 1.4; max-width: 90%; list-style-position: inside; }
+  .big-list li { margin-bottom: 12px; }
+  .media-fit { max-width: 100%; max-height: 92vh; object-fit: contain; border-radius: 8px; }
+  .yt-frame { width: 92vw; height: 85vh; border: none; border-radius: 8px; }
+
+  /* Mobile Post View (?post=1) */
+  #post-view { display: none; padding: 20px; max-width: 500px; margin: 0 auto; overflow-y: auto; height: 100%; }
+  h2 { margin-bottom: 16px; font-size: 22px; }
+  label { display: block; margin: 12px 0 6px; font-size: 14px; color: #aaa; }
+  select, textarea, input[type="text"], input[type="file"], button {
+    width: 100%; padding: 12px; font-size: 16px; border-radius: 8px; border: 1px solid #333; background: #222; color: #fff;
+  }
+  textarea { height: 140px; resize: vertical; }
+  button { background: #2563eb; border: none; font-weight: bold; margin-top: 20px; cursor: pointer; }
+  button:disabled { background: #555; }
+  #status { margin-top: 14px; font-size: 14px; color: #4ade80; text-align: center; }
+</style>
+</head>
+<body>
+
+  <!-- DISPLAY SCREEN -->
+  <div id="display-view">
+    <div class="big-text">Connecting...</div>
+  </div>
+
+  <!-- MOBILE CONTROLLER -->
+  <div id="post-view">
+    <h2>Post to Whiteboard</h2>
+    <label>Content Type</label>
+    <select id="type-select" onchange="toggleInputs()">
+      <option value="text">BIG Text</option>
+      <option value="list">BIG List (one item per line)</option>
+      <option value="youtube">YouTube Video Link</option>
+      <option value="image">Picture / Animated GIF (Upload)</option>
+      <option value="video">Video MP4 (Upload)</option>
+    </select>
+
+    <div id="text-input-group">
+      <label id="text-label">Message</label>
+      <textarea id="content-text" placeholder="Type here..."></textarea>
+    </div>
+
+    <div id="file-input-group" style="display:none;">
+      <label>Select File from Phone</label>
+      <input type="file" id="content-file" accept="image/*,video/mp4,video/webm">
+    </div>
+
+    <button id="send-btn" onclick="publish()">Update Whiteboard</button>
+    <div id="status"></div>
+  </div>
+
+<script>
+  // === REPLACE WITH YOUR SUPABASE DETAILS ===
+  var SUPABASE_URL = "https://YOUR_PROJECT_ID.supabase.co";
+  var SUPABASE_KEY = "YOUR_ANON_PUBLIC_KEY";
+  // ==========================================
+
+  var lastUpdated = "";
+  var isPostMode = window.location.search.indexOf("post=1") !== -1;
+
+  if (isPostMode) {
+    document.getElementById("display-view").style.display = "none";
+    document.getElementById("post-view").style.display = "block";
+    document.body.style.overflow = "auto";
+  } else {
+    // Poll every 3 seconds on the old tablet
+    fetchBoard();
+    setInterval(fetchBoard, 3000);
+  }
+
+  function toggleInputs() {
+    var type = document.getElementById("type-select").value;
+    var isFile = (type === "image" || type === "video");
+    document.getElementById("text-input-group").style.display = isFile ? "none" : "block";
+    document.getElementById("file-input-group").style.display = isFile ? "block" : "none";
+    if (type === "youtube") {
+      document.getElementById("text-label").innerText = "Paste YouTube URL";
+      document.getElementById("content-text").placeholder = "https://youtu.be...";
+    } else if (type === "list") {
+      document.getElementById("text-label").innerText = "List Items (1 per line)";
+      document.getElementById("content-text").placeholder = "Milk\nEggs\nBread";
+    } else {
+      document.getElementById("text-label").innerText = "BIG Text Message";
+      document.getElementById("content-text").placeholder = "Dinner is ready!";
+    }
+  }
+
+  // --- TABLET DISPLAY LOGIC (ES5 Compatible + Memory Safe) ---
+  function fetchBoard() {
+    var xhr = new XMLHttpRequest();
+    xhr.open("GET", SUPABASE_URL + "/rest/v1/board?id=eq.1&select=*", true);
+    xhr.setRequestHeader("apikey", SUPABASE_KEY);
+    xhr.setRequestHeader("Authorization", "Bearer " + SUPABASE_KEY);
+    xhr.onreadystatechange = function() {
+      if (xhr.readyState === 4 && xhr.status === 200) {
+        var data = JSON.parse(xhr.responseText);
+        if (data && data.length > 0 && data[0].updated_at !== lastUpdated) {
+          lastUpdated = data[0].updated_at;
+          renderBoard(data[0].type, data[0].content);
+        }
+      }
+    };
+    xhr.send();
+  }
+
+  function renderBoard(type, content) {
+    var container = document.getElementById("display-view");
+    
+    // Free RAM on old tablets by explicitly unloading old video/iframe elements
+    var oldVideo = container.querySelector("video");
+    if (oldVideo) { oldVideo.pause(); oldVideo.src = ""; oldVideo.load(); }
+    container.innerHTML = "";
+
+    if (type === "text") {
+      var div = document.createElement("div");
+      div.className = "big-text";
+      div.innerText = content;
+      container.appendChild(div);
+    } 
+    else if (type === "list") {
+      var ul = document.createElement("ul");
+      ul.className = "big-list";
+      var lines = content.split("\n");
+      for (var i = 0; i < lines.length; i++) {
+        if (lines[i].trim() !== "") {
+          var li = document.createElement("li");
+          li.innerText = lines[i];
+          ul.appendChild(li);
+        }
+      }
+      container.appendChild(ul);
+    } 
+    else if (type === "image") {
+      var img = document.createElement("img");
+      img.className = "media-fit";
+      img.src = content;
+      container.appendChild(img);
+    } 
+    else if (type === "video") {
+      var vid = document.createElement("video");
+      vid.className = "media-fit";
+      vid.src = content;
+      vid.autoplay = true;
+      vid.loop = true;
+      vid.muted = true; // Required for autoplay on mobile/tablet browsers
+      vid.setAttribute("playsinline", "true");
+      container.appendChild(vid);
+    } 
+    else if (type === "youtube") {
+      var ytId = extractYouTubeID(content);
+      var iframe = document.createElement("iframe");
+      iframe.className = "yt-frame";
+      iframe.src = "https://youtube-nocookie.com" + ytId + "?autoplay=1&mute=1&loop=1&playlist=" + ytId + "&playsinline=1";
+      iframe.allow = "autoplay; encrypted-media";
+      container.appendChild(iframe);
+    }
+  }
+
+  function extractYouTubeID(url) {
+    var regExp = /^.*(youtu\.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=|shorts\/)([^#\&\?]*).*/;
+    var match = url.match(regExp);
+    return (match && match[2].length === 11) ? match[2] : url;
+  }
+
+  // --- MOBILE UPLOAD LOGIC ---
+  function publish() {
+    var btn = document.getElementById("send-btn");
+    var status = document.getElementById("status");
+    var type = document.getElementById("type-select").value;
+    btn.disabled = true;
+    status.innerText = "Updating...";
+
+    if (type === "image" || type === "video") {
+      var fileInput = document.getElementById("content-file");
+      if (!fileInput.files.length) {
+        alert("Please select a file first.");
+        btn.disabled = false;
+        return;
+      }
+      var file = fileInput.files[0];
+      var fileName = Date.now() + "_" + file.name.replace(/[^a-zA-Z0-9.]/g, "_");
+
+      fetch(SUPABASE_URL + "/storage/v1/object/media/" + fileName, {
+        method: "POST",
+        headers: {
+          "apikey": SUPABASE_KEY,
+          "Authorization": "Bearer " + SUPABASE_KEY,
+          "Content-Type": file.type
+        },
+        body: file
+      })
+      .then(function(res) {
+        if (!res.ok) throw new Error("Upload failed");
+        var publicUrl = SUPABASE_URL + "/storage/v1/object/public/media/" + fileName;
+        return saveToTable(type, publicUrl);
+      })
+      .catch(function(err) {
+        status.innerText = "Error: " + err.message;
+        btn.disabled = false;
+      });
+    } else {
+      var textVal = document.getElementById("content-text").value;
+      saveToTable(type, textVal);
+    }
+  }
+
+  function saveToTable(type, content) {
+    fetch(SUPABASE_URL + "/rest/v1/board?id=eq.1", {
+      method: "PATCH",
+      headers: {
+        "apikey": SUPABASE_KEY,
+        "Authorization": "Bearer " + SUPABASE_KEY,
+        "Content-Type": "application/json",
+        "Prefer": "return=minimal"
+      },
+      body: JSON.stringify({
+        type: type,
+        content: content,
+        updated_at: new Date().toISOString()
+      })
+    }).then(function() {
+      document.getElementById("status").innerText = "Whiteboard updated!";
+      document.getElementById("send-btn").disabled = false;
+    });
+  }
+</script>
+</body>
+</html>
+
