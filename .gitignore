@@ -1,0 +1,6 @@
+
+# Local Supabase CLI state (contains project ref)
+supabase/.temp/
+
+# macOS Finder metadata
+.DS_Store
