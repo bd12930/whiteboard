@@ -349,24 +349,20 @@
     else if (type === "website") {
       var url = content;
       if (!/^https?:\/\//i.test(url)) url = "https://" + url;
-      var web = document.createElement("iframe");
-      web.className = "yt-frame";
-      web.src = url;
-      container.appendChild(web);
-      // QR code of the address, so people can open it on their own device if the page refuses to display here
-      var qr = document.createElement("div");
-      qr.style.cssText = "position:fixed;right:12px;bottom:12px;background:#fff;padding:6px;border-radius:6px;text-align:center;z-index:5;";
+      // Websites often refuse to display inside a frame, so show a QR code of the address at the centre instead
+      var qrBox = document.createElement("div");
+      qrBox.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;padding:16px;border-radius:10px;text-align:center;";
       var qrImg = document.createElement("img");
-      qrImg.src = "https://api.qrserver.com/v1/create-qr-code/?size=140x140&margin=4&data=" + encodeURIComponent(url);
-      qrImg.width = 140;
-      qrImg.height = 140;
+      qrImg.src = "https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=8&data=" + encodeURIComponent(url);
+      qrImg.width = 360;
+      qrImg.height = 360;
       qrImg.alt = "QR code for " + url;
       var qrText = document.createElement("div");
-      qrText.style.cssText = "font:11px sans-serif;color:#000;max-width:140px;word-break:break-all;";
+      qrText.style.cssText = "font:20px sans-serif;color:#000;margin-top:10px;max-width:360px;word-break:break-all;";
       qrText.innerText = url;
-      qr.appendChild(qrImg);
-      qr.appendChild(qrText);
-      container.appendChild(qr);
+      qrBox.appendChild(qrImg);
+      qrBox.appendChild(qrText);
+      container.appendChild(qrBox);
     }
     else if (type === "youtube") {
       var ytId = extractYouTubeID(content);
