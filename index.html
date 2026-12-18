@@ -105,7 +105,10 @@
   var lastUpdated = "";
   var lastBeep = null;
   var beepReady = false;
-  var currentPost = null; // { at, buttons } for the post on screen
+  var currentPost = null; // { at, buttons, seenAt, responded, beeps } for the post on screen
+  var shownColor = "black"; // post's own background color
+  var shownText = null;     // post's own text color (null = auto)
+  var waitLevel = 0;        // 0 = normal, 1 = yellow (3 min no reply), 2 = red (5 min no reply)
   var isPostMode = /[?&]post=1(&|$)/.test(window.location.search);
 
   var COLORS = {
@@ -131,6 +134,8 @@
     // Poll every 3 seconds on the old tablet
     fetchBoard();
     setInterval(fetchBoard, 3000);
+    // Check every second for "no response" reminders (beeps and color changes)
+    setInterval(checkWaiting, 1000);
   }
 
   function toggleInputs() {
@@ -206,6 +211,17 @@
   }
 
   function applyColor(name, textName) {
+    shownColor = name;
+    shownText = textName;
+    paintBackground();
+  }
+
+  // Yellow/red override the post's color while waiting for a reply
+  function paintBackground() {
+    var name = shownColor;
+    var textName = shownText;
+    if (waitLevel === 1) { name = "yellow"; textName = null; }
+    else if (waitLevel === 2) { name = "red"; textName = null; }
     var c = COLORS[name] || COLORS.black;
     var fg = (textName && COLORS[textName]) ? COLORS[textName].bg : c.fg;
     document.documentElement.style.background = c.bg;
@@ -213,8 +229,25 @@
     document.body.style.color = fg;
   }
 
+  // Every minute without a reply: 5 beeps. 3 min: yellow. 5 min: red and beeping stops.
+  function checkWaiting() {
+    if (!currentPost || currentPost.responded) return;
+    var elapsed = (Date.now() - currentPost.seenAt) / 1000;
+    var level = elapsed >= 300 ? 2 : (elapsed >= 180 ? 1 : 0);
+    if (level !== waitLevel) {
+      waitLevel = level;
+      paintBackground();
+    }
+    var minute = Math.floor(elapsed / 60);
+    if (elapsed < 300 && minute >= 1 && minute > currentPost.beeps) {
+      currentPost.beeps = minute;
+      playBeepRepeat();
+    }
+  }
+
   function renderBoard(type, content, updatedAt, color, options, textColor) {
     var container = document.getElementById("display-view");
+    waitLevel = 0;
     applyColor(color, textColor);
 
     // Explicitly unload previous media to protect old tablet RAM
@@ -311,7 +344,7 @@
     });
     document.getElementById("display-view").appendChild(bar);
 
-    currentPost = { at: updatedAt, buttons: buttons };
+    currentPost = { at: updatedAt, buttons: buttons, seenAt: Date.now(), responded: false, beeps: 0 };
     fetchVotes();
   }
 
@@ -335,6 +368,14 @@
       post.buttons.forEach(function(b) {
         b.el.innerText = b.label + " (" + (counts[b.label] || 0) + ")";
       });
+      // Any reply stops the reminders and restores the post's own color
+      if (rows.length > 0 && !post.responded) {
+        post.responded = true;
+        if (waitLevel !== 0) {
+          waitLevel = 0;
+          paintBackground();
+        }
+      }
     });
   }
 
