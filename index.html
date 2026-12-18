@@ -101,6 +101,7 @@
     <button id="send-btn" onclick="publish()">Update Whiteboard</button>
     <button id="clear-btn" onclick="clearBoard()" style="background:#b91c1c; margin-top:12px;">Clear Whiteboard</button>
     <button id="beep-btn" onclick="beepBoard()" style="background:#ca8a04; margin-top:12px;">Beep Display</button>
+    <button id="detect-btn" onclick="detectBoards()" style="background:#0369a1; margin-top:12px;">Detect (show each whiteboard's name)</button>
     <div id="status"></div>
   </div>
 
@@ -573,6 +574,7 @@
     document.getElementById("send-btn").disabled = false;
     document.getElementById("clear-btn").disabled = false;
     document.getElementById("beep-btn").disabled = false;
+    document.getElementById("detect-btn").disabled = false;
   }
 
   function parseOptions(text) {
@@ -669,6 +671,57 @@
     sendAndReport("beep_board", function(board) {
       return { pin_input: pin, board_name: board };
     }, "Beep sent!");
+  }
+
+  // Posts each board's own name onto that board's screen.
+  // Uses the ticked boards, or every listed board if none is ticked.
+  function detectBoards() {
+    var pin = document.getElementById("pin-input").value.trim();
+    if (!pin) {
+      setStatus("Please enter your PIN.", true);
+      return;
+    }
+
+    var boards = selectedBoards();
+    if (boards.length === 0) {
+      var boxes = document.getElementById("board-checks").querySelectorAll("input[type=checkbox]");
+      for (var i = 0; i < boxes.length; i++) boards.push(boxes[i].value);
+    }
+    if (boards.length === 0) {
+      setStatus("No whiteboards to detect.", true);
+      return;
+    }
+
+    localStorage.setItem("wb_pin", pin);
+    document.getElementById("detect-btn").disabled = true;
+    setStatus("Detecting...", false);
+
+    var color = document.getElementById("color-select").value;
+    var textColor = document.getElementById("text-color-select").value || null;
+    Promise.all(boards.map(function(board) {
+      return rpcCall("post_board", {
+        pin_input: pin,
+        board_name: board,
+        new_type: "text",
+        new_content: board,
+        new_color: color,
+        new_text_color: textColor,
+        new_options: null
+      });
+    }))
+    .then(function(results) {
+      if (results.every(function(r) { return r === true; })) {
+        setStatus("Detected: " + boards.join(", "), false);
+        loadTablets();
+      } else {
+        setStatus("Wrong PIN!", true);
+      }
+      resetButtons();
+    })
+    .catch(function(err) {
+      setStatus("Error: " + err.message, true);
+      resetButtons();
+    });
   }
 
   function saveToTable(pin, type, content, color, options, successMsg) {
