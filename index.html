@@ -301,6 +301,36 @@
     }
   }
 
+  // Asks the check-embed function whether a page may be shown in a frame. Calls back with true or false.
+  function checkEmbeddable(url, callback) {
+    ajax("GET", SUPABASE_URL + "/functions/v1/check-embed?url=" + encodeURIComponent(url), null, function(err, data) {
+      callback(!err && !!data && data.embeddable === true);
+    });
+  }
+
+  // QR code of a web address. "center" = large, middle of the screen. "corner" = small, bottom left.
+  function addQr(container, url, where) {
+    var box = document.createElement("div");
+    var size = where === "center" ? 360 : 130;
+    var pos = where === "center"
+      ? "left:50%;top:50%;transform:translate(-50%,-50%);"
+      : "left:12px;bottom:12px;";
+    box.style.cssText = "position:absolute;" + pos + "background:#fff;padding:" + (where === "center" ? 16 : 6) + "px;border-radius:10px;text-align:center;z-index:5;";
+    var img = document.createElement("img");
+    img.src = "https://api.qrserver.com/v1/create-qr-code/?size=" + size + "x" + size + "&margin=6&data=" + encodeURIComponent(url);
+    img.width = size;
+    img.height = size;
+    img.alt = "QR code for " + url;
+    box.appendChild(img);
+    if (where === "center") {
+      var txt = document.createElement("div");
+      txt.style.cssText = "font:20px sans-serif;color:#000;margin-top:10px;max-width:" + size + "px;word-break:break-all;";
+      txt.innerText = url;
+      box.appendChild(txt);
+    }
+    container.appendChild(box);
+  }
+
   function renderBoard(type, content, updatedAt, color, options, textColor) {
     var container = document.getElementById("display-view");
     waitLevel = 0;
@@ -310,6 +340,7 @@
     var oldVideo = container.querySelector("video");
     if (oldVideo) { oldVideo.pause(); oldVideo.src = ""; oldVideo.load(); }
     container.innerHTML = "";
+    container.removeAttribute("data-token"); // cancels any website check still waiting from an earlier post
 
     if (type === "text") {
       var div = document.createElement("div");
@@ -349,20 +380,20 @@
     else if (type === "website") {
       var url = content;
       if (!/^https?:\/\//i.test(url)) url = "https://" + url;
-      // Websites often refuse to display inside a frame, so show a QR code of the address at the centre instead
-      var qrBox = document.createElement("div");
-      qrBox.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;padding:16px;border-radius:10px;text-align:center;";
-      var qrImg = document.createElement("img");
-      qrImg.src = "https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=8&data=" + encodeURIComponent(url);
-      qrImg.width = 360;
-      qrImg.height = 360;
-      qrImg.alt = "QR code for " + url;
-      var qrText = document.createElement("div");
-      qrText.style.cssText = "font:20px sans-serif;color:#000;margin-top:10px;max-width:360px;word-break:break-all;";
-      qrText.innerText = url;
-      qrBox.appendChild(qrImg);
-      qrBox.appendChild(qrText);
-      container.appendChild(qrBox);
+      // Show the big QR code straight away. If the site allows framing, swap it for the page + a corner QR.
+      var token = String(Date.now()) + "-" + Math.random();
+      container.setAttribute("data-token", token);
+      addQr(container, url, "center");
+      checkEmbeddable(url, function(ok) {
+        if (container.getAttribute("data-token") !== token) return; // a newer post has arrived
+        if (!ok) return; // site refuses: keep the centre QR code only
+        container.innerHTML = "";
+        var web = document.createElement("iframe");
+        web.className = "yt-frame";
+        web.src = url;
+        container.appendChild(web);
+        addQr(container, url, "corner");
+      });
     }
     else if (type === "youtube") {
       var ytId = extractYouTubeID(content);
