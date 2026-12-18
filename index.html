@@ -232,7 +232,12 @@
         btn.disabled = false;
       });
     } else {
-      var textVal = document.getElementById("content-text").value;
+      var textVal = document.getElementById("content-text").value.trim();
+      if (!textVal) {
+        setStatus("Please enter a message first.", true);
+        btn.disabled = false;
+        return;
+      }
       saveToTable(pin, type, textVal);
     }
   }
