@@ -102,6 +102,7 @@
     <button id="clear-btn" onclick="clearBoard()" style="background:#b91c1c; margin-top:12px;">Clear Whiteboard</button>
     <button id="beep-btn" onclick="beepBoard()" style="background:#ca8a04; margin-top:12px;">Beep Display</button>
     <button id="detect-btn" onclick="detectBoards()" style="background:#0369a1; margin-top:12px;">Detect (show each whiteboard's name)</button>
+    <button id="cleanup-btn" onclick="deleteInactive()" style="background:#7f1d1d; margin-top:12px;">Delete whiteboards inactive for 24 hours</button>
     <div id="status"></div>
   </div>
 
@@ -616,6 +617,7 @@
     document.getElementById("clear-btn").disabled = false;
     document.getElementById("beep-btn").disabled = false;
     document.getElementById("detect-btn").disabled = false;
+    document.getElementById("cleanup-btn").disabled = false;
   }
 
   function parseOptions(text) {
@@ -756,6 +758,35 @@
         loadTablets();
       } else {
         setStatus("Wrong PIN!", true);
+      }
+      resetButtons();
+    })
+    .catch(function(err) {
+      setStatus("Error: " + err.message, true);
+      resetButtons();
+    });
+  }
+
+  // Deletes every whiteboard (except "main") with no tablet seen in the last 24 hours
+  function deleteInactive() {
+    var pin = document.getElementById("pin-input").value.trim();
+    if (!pin) {
+      setStatus("Please enter your PIN.", true);
+      return;
+    }
+    if (!confirm("Delete all whiteboards with no tablet seen in the last 24 hours? This cannot be undone.")) return;
+
+    localStorage.setItem("wb_pin", pin);
+    document.getElementById("cleanup-btn").disabled = true;
+    setStatus("Deleting...", false);
+
+    rpcCall("delete_inactive_boards", { pin_input: pin })
+    .then(function(count) {
+      if (count === -1) {
+        setStatus("Wrong PIN!", true);
+      } else {
+        setStatus("Deleted " + count + " inactive whiteboard" + (count === 1 ? "" : "s") + ".", false);
+        loadTablets();
       }
       resetButtons();
     })
