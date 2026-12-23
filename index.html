@@ -18,6 +18,13 @@
   .posted-at { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 2.2vw; color: #888; }
   .feedback-bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 24px; }
   .vote-btn { width: auto; margin: 0; padding: 12px 22px; font-size: 3vw; }
+  .vote-btn:disabled { background: #555; opacity: 0.65; cursor: not-allowed; }
+  .ack-msg { margin-top: 16px; font-size: 2.6vw; line-height: 1.4; max-width: 90%; white-space: pre-line; opacity: 0.92; }
+  .create-board-box { width: 100%; max-width: 420px; background: #1a1a1a; border: 1px solid #333; border-radius: 12px; padding: 24px; text-align: left; }
+  .create-board-box h2 { margin-bottom: 8px; font-size: 22px; text-align: center; }
+  .create-board-box p { font-size: 14px; color: #aaa; margin-bottom: 14px; text-align: center; }
+  .create-board-box input[type="password"] { user-select: none; -webkit-user-select: none; }
+  .create-board-status { margin-top: 12px; font-size: 14px; text-align: center; min-height: 20px; }
 
   /* Mobile Post View (?post=1) */
   #post-view { display: none; padding: 20px; max-width: 500px; margin: 0 auto; overflow-y: auto; height: 100%; }
@@ -35,6 +42,13 @@
   .board-check input[type="checkbox"] { width: 22px; height: 22px; margin: 0; }
   .dot-on { color: #22c55e; font-size: 18px; }
   .dot-off { color: #555; font-size: 18px; }
+  .responses-box { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 8px 12px; margin-bottom: 24px; font-size: 14px; }
+  .response-row { padding: 8px 0; border-bottom: 1px solid #2b2b2b; }
+  .response-row:last-child { border-bottom: none; }
+  .response-head { display: flex; justify-content: space-between; gap: 8px; font-weight: bold; }
+  .response-board { color: #60a5fa; }
+  .response-meta { color: #aaa; font-size: 12px; margin-top: 3px; }
+  .response-msg { color: #ddd; font-size: 13px; margin-top: 3px; word-break: break-word; }
 </style>
 </head>
 <body>
@@ -104,6 +118,9 @@
     <button id="detect-btn" onclick="detectBoards()" style="background:#0369a1; margin-top:12px;">Detect (show each whiteboard's name)</button>
     <button id="cleanup-btn" onclick="deleteInactive()" style="background:#7f1d1d; margin-top:12px;">Delete whiteboards inactive for 24 hours</button>
     <div id="status"></div>
+
+    <label style="margin-top:24px;">Recent Responses (latest 20)</label>
+    <div id="responses-list" class="responses-box">Loading...</div>
   </div>
 
 <script>
@@ -115,7 +132,8 @@
   var lastUpdated = "";
   var lastBeep = null;
   var beepReady = false;
-  var currentPost = null; // { at, buttons, seenAt, responded, beeps } for the post on screen
+  var currentPost = null; // { at, buttons, ackEl, seenAt, responded, beeps, submitting, lastVote, lastError }
+  var VOTE_COOLDOWN_MS = 7 * 60 * 1000; // 7 minutes before changing or sending another response
   var shownColor = "black"; // post's own background color
   var shownText = null;     // post's own text color (null = auto)
   var waitLevel = 0;        // 0 = normal, 1 = yellow (3 min no reply), 2 = red (5 min no reply)
@@ -124,6 +142,8 @@
   var BOARD = boardFromUrl(); // display: which whiteboard this tablet shows (?board=Stephen)
   var DEVICE_ID = getDeviceId(); // this tablet's id, kept in localStorage
   var tabletRows = [];           // phone: latest tablet status from device_status
+  var boardReady = false;        // display: true once this board exists in Supabase
+  var pinPromptShown = false;    // display: true while waiting for PIN to create a new board
 
   var COLORS = {
     black:  { bg: "#111111", fg: "#ffffff" },
@@ -143,6 +163,8 @@
     if (savedPin) document.getElementById("pin-input").value = savedPin;
     loadTablets();
     setInterval(loadTablets, 10000);
+    loadResponses();
+    setInterval(loadResponses, 10000);
   } else {
     // Browsers only allow sound after a tap, so unlock audio on the first touch/click
     document.addEventListener("touchstart", unlockAudio);
@@ -152,8 +174,7 @@
     setInterval(fetchBoard, 3000);
     // Check every second for "no response" reminders (beeps and color changes)
     setInterval(checkWaiting, 1000);
-    // Register this tablet with the phone and keep it marked as active
-    heartbeat();
+    // Keep this tablet marked as active once the whiteboard exists
     setInterval(heartbeat, 30000);
   }
 
@@ -169,6 +190,7 @@
 
   // Tell Supabase this tablet is alive and which whiteboard it shows
   function heartbeat() {
+    if (!boardReady) return;
     ajax("POST", SUPABASE_URL + "/rest/v1/rpc/device_heartbeat",
       { p_device: DEVICE_ID, p_board: BOARD },
       function() {});
@@ -235,17 +257,22 @@
       if (xhr.readyState === 4 && xhr.status === 200) {
         var data = JSON.parse(xhr.responseText);
         if (!data || data.length === 0) {
-          if (!lastUpdated) {
-            var container = document.getElementById("display-view");
-            container.innerHTML = "";
-            var msg = document.createElement("div");
-            msg.className = "big-text";
-            msg.innerText = "No whiteboard named \"" + BOARD + "\" yet";
-            container.appendChild(msg);
+          if (!pinPromptShown) {
+            boardReady = false;
+            currentPost = null;
+            lastUpdated = "";
+            waitLevel = 0;
+            applyColor("black", null);
+            showCreateBoardPrompt();
           }
           return;
         }
         var row = data[0];
+        if (!boardReady) {
+          boardReady = true;
+          pinPromptShown = false;
+          heartbeat();
+        }
 
         // New post: redraw and chime (but not on the first load)
         if (row.updated_at !== lastUpdated) {
@@ -265,6 +292,109 @@
       }
     };
     xhr.send();
+  }
+
+  // Require the secret PIN before creating a new whiteboard (copy/paste disabled)
+  function blockEvent(e) {
+    e = e || window.event;
+    if (e && e.preventDefault) e.preventDefault();
+    if (e) e.returnValue = false;
+    return false;
+  }
+
+  function showCreateBoardPrompt() {
+    var container = document.getElementById("display-view");
+    var oldVideo = container.querySelector("video");
+    if (oldVideo) { oldVideo.pause(); oldVideo.src = ""; oldVideo.load(); }
+    container.innerHTML = "";
+    container.removeAttribute("data-token");
+    pinPromptShown = true;
+
+    var box = document.createElement("div");
+    box.className = "create-board-box";
+
+    var title = document.createElement("h2");
+    title.innerText = "Create \"" + BOARD + "\"";
+    box.appendChild(title);
+
+    var hint = document.createElement("p");
+    hint.innerText = "Enter the secret PIN to create this whiteboard. Without it, this whiteboard will not be added.";
+    box.appendChild(hint);
+
+    var pinLabel = document.createElement("label");
+    pinLabel.innerText = "Secret PIN";
+    box.appendChild(pinLabel);
+
+    var pinInput = document.createElement("input");
+    pinInput.type = "password";
+    pinInput.setAttribute("inputmode", "numeric");
+    pinInput.setAttribute("autocomplete", "off");
+    pinInput.placeholder = "Enter PIN";
+    pinInput.onpaste = blockEvent;
+    pinInput.oncopy = blockEvent;
+    pinInput.oncut = blockEvent;
+    pinInput.oncontextmenu = blockEvent;
+    pinInput.ondrop = blockEvent;
+    pinInput.ondragstart = blockEvent;
+    box.appendChild(pinInput);
+
+    var btn = document.createElement("button");
+    btn.innerText = "Create Whiteboard";
+    box.appendChild(btn);
+
+    var statusEl = document.createElement("div");
+    statusEl.className = "create-board-status";
+    box.appendChild(statusEl);
+
+    btn.onclick = function() { submitCreateBoard(pinInput, btn, statusEl); };
+    pinInput.onkeydown = function(e) {
+      e = e || window.event;
+      var key = (e.key || "").toLowerCase();
+      var code = e.keyCode || e.which;
+      if ((e.ctrlKey || e.metaKey) && (key === "c" || key === "v" || key === "x" || code === 67 || code === 86 || code === 88)) {
+        return blockEvent(e);
+      }
+      if (key === "enter" || code === 13) {
+        submitCreateBoard(pinInput, btn, statusEl);
+      }
+    };
+
+    container.appendChild(box);
+  }
+
+  function submitCreateBoard(pinInput, btn, statusEl) {
+    if (btn.disabled) return;
+    var pin = (pinInput.value || "").trim();
+    if (!pin) {
+      statusEl.style.color = "#f87171";
+      statusEl.innerText = "Please enter the PIN.";
+      return;
+    }
+    btn.disabled = true;
+    statusEl.style.color = "#4ade80";
+    statusEl.innerText = "Creating...";
+
+    ajax("POST", SUPABASE_URL + "/rest/v1/rpc/create_board",
+      { pin_input: pin, board_name: BOARD },
+      function(err, ok) {
+        if (err) {
+          btn.disabled = false;
+          statusEl.style.color = "#f87171";
+          statusEl.innerText = "Error: " + err.message;
+          return;
+        }
+        if (ok === true) {
+          boardReady = true;
+          pinPromptShown = false;
+          heartbeat();
+          fetchBoard();
+        } else {
+          btn.disabled = false;
+          pinInput.value = "";
+          statusEl.style.color = "#f87171";
+          statusEl.innerText = "Wrong PIN! Whiteboard was not created.";
+        }
+      });
   }
 
   function applyColor(name, textName) {
@@ -288,7 +418,9 @@
 
   // Every minute without a reply: 5 beeps. 3 min: yellow. 5 min: red and beeping stops.
   function checkWaiting() {
-    if (!currentPost || currentPost.responded) return;
+    if (!currentPost) return;
+    updateAckUI();
+    if (currentPost.responded) return;
     var elapsed = (Date.now() - currentPost.seenAt) / 1000;
     var level = elapsed >= 300 ? 2 : (elapsed >= 180 ? 1 : 0);
     if (level !== waitLevel) {
@@ -440,23 +572,105 @@
       bar.appendChild(b);
       buttons.push({ label: label, el: b });
     });
-    document.getElementById("display-view").appendChild(bar);
+    var container = document.getElementById("display-view");
+    container.appendChild(bar);
 
-    currentPost = { at: updatedAt, buttons: buttons, seenAt: Date.now(), responded: false, beeps: 0 };
+    var ackEl = document.createElement("div");
+    ackEl.className = "ack-msg";
+    container.appendChild(ackEl);
+
+    currentPost = {
+      at: updatedAt,
+      buttons: buttons,
+      ackEl: ackEl,
+      seenAt: Date.now(),
+      responded: false,
+      beeps: 0,
+      submitting: false,
+      lastVote: null,
+      lastError: ""
+    };
     fetchVotes();
   }
 
-  function castVote(choice) {
+  function cooldownRemaining(post) {
+    if (!post || !post.lastVote || !post.lastVote.atMs) return 0;
+    var elapsed = Date.now() - post.lastVote.atMs;
+    if (elapsed < 0) elapsed = 0;
+    var left = VOTE_COOLDOWN_MS - elapsed;
+    return left > 0 ? left : 0;
+  }
+
+  function formatCountdown(ms) {
+    var totalSec = Math.ceil(ms / 1000);
+    var mins = Math.floor(totalSec / 60);
+    var secs = totalSec % 60;
+    return mins + ":" + (secs < 10 ? "0" : "") + secs;
+  }
+
+  function updateAckUI() {
     if (!currentPost) return;
+    var post = currentPost;
+    var remaining = cooldownRemaining(post);
+    var locked = post.submitting || remaining > 0;
+    for (var i = 0; i < post.buttons.length; i++) {
+      post.buttons[i].el.disabled = locked;
+    }
+
+    if (post.submitting) {
+      post.ackEl.innerText = "Sending response...";
+    } else if (post.lastVote && remaining > 0) {
+      post.ackEl.innerText = "Response acknowledged: \"" + post.lastVote.choice + "\"\nYou can change or send another response in " + formatCountdown(remaining) + ".";
+    } else if (post.lastVote) {
+      var msg = "Last response acknowledged: \"" + post.lastVote.choice + "\".\nYou can change or send another response now.";
+      if (post.lastError) msg += "\n" + post.lastError;
+      post.ackEl.innerText = msg;
+    } else {
+      post.ackEl.innerText = post.lastError || "";
+    }
+  }
+
+  function castVote(choice) {
+    if (!currentPost || currentPost.submitting) return;
+    if (cooldownRemaining(currentPost) > 0) return;
+
+    var post = currentPost;
+    post.submitting = true;
+    post.lastError = "";
+    updateAckUI();
+
     ajax("POST", SUPABASE_URL + "/rest/v1/rpc/cast_vote",
-      { p_board: BOARD, p_post_at: currentPost.at, p_choice: choice },
-      function(err) { if (!err) fetchVotes(); });
+      { p_board: BOARD, p_post_at: post.at, p_choice: choice },
+      function(err, ok) {
+        if (currentPost !== post) return;
+        post.submitting = false;
+        if (err) {
+          post.lastError = "Could not send response. Please try again.";
+          updateAckUI();
+          return;
+        }
+        if (ok === true) {
+          post.lastVote = { choice: choice, atMs: Date.now() };
+          post.responded = true;
+          if (waitLevel !== 0) {
+            waitLevel = 0;
+            paintBackground();
+          }
+        } else {
+          post.lastError = "Please wait 7 minutes before changing or sending another response.";
+        }
+        updateAckUI();
+        fetchVotes();
+      });
   }
 
   function fetchVotes() {
     if (!currentPost) return;
     var post = currentPost;
-    var url = SUPABASE_URL + "/rest/v1/board_votes?select=choice&post_at=eq." + encodeURIComponent(post.at);
+    var url = SUPABASE_URL + "/rest/v1/board_votes?select=choice,created_at"
+      + "&post_at=eq." + encodeURIComponent(post.at)
+      + "&board_name=eq." + encodeURIComponent(BOARD)
+      + "&order=created_at.asc";
     ajax("GET", url, null, function(err, rows) {
       if (err || !rows || currentPost !== post) return;
       var counts = {};
@@ -467,13 +681,22 @@
         b.el.innerText = b.label + " (" + (counts[b.label] || 0) + ")";
       });
       // Any reply stops the reminders and restores the post's own color
-      if (rows.length > 0 && !post.responded) {
-        post.responded = true;
-        if (waitLevel !== 0) {
-          waitLevel = 0;
-          paintBackground();
+      if (rows.length > 0) {
+        var latest = rows[rows.length - 1];
+        var atMs = latest.created_at ? Date.parse(latest.created_at) : 0;
+        if (atMs && !isNaN(atMs)) {
+          post.lastVote = { choice: latest.choice, atMs: atMs };
+          post.lastError = "";
+        }
+        if (!post.responded) {
+          post.responded = true;
+          if (waitLevel !== 0) {
+            waitLevel = 0;
+            paintBackground();
+          }
         }
       }
+      updateAckUI();
     });
   }
 
@@ -530,6 +753,65 @@
     return (match && match[2].length === 11) ? match[2] : url;
   }
 
+  // --- RECENT RESPONSES (phone) ---
+  function loadResponses() {
+    var url = SUPABASE_URL + "/rest/v1/board_votes?select=id,board_name,choice,created_at,post_at,post_type,post_content&order=created_at.desc&limit=20";
+    ajax("GET", url, null, function(err, rows) {
+      var box = document.getElementById("responses-list");
+      if (err) {
+        box.innerText = "Could not load responses (" + err.message + ")";
+        return;
+      }
+      renderResponses(rows || []);
+    });
+  }
+
+  function renderResponses(rows) {
+    var box = document.getElementById("responses-list");
+    box.innerHTML = "";
+    if (rows.length === 0) {
+      box.innerText = "No responses yet.";
+      return;
+    }
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var item = document.createElement("div");
+      item.className = "response-row";
+
+      var head = document.createElement("div");
+      head.className = "response-head";
+      var choiceEl = document.createElement("span");
+      choiceEl.innerText = r.choice;
+      var boardEl = document.createElement("span");
+      boardEl.className = "response-board";
+      boardEl.innerText = r.board_name || "unknown board";
+      head.appendChild(choiceEl);
+      head.appendChild(boardEl);
+      item.appendChild(head);
+
+      var meta = document.createElement("div");
+      meta.className = "response-meta";
+      var when = r.created_at ? new Date(r.created_at).toLocaleString() : "unknown time";
+      var posted = r.post_at ? new Date(r.post_at).toLocaleString() : "";
+      meta.innerText = "Responded: " + when + (posted ? "  |  Post: " + posted : "");
+      item.appendChild(meta);
+
+      if (r.post_content) {
+        var msg = document.createElement("div");
+        msg.className = "response-msg";
+        if (r.post_type === "image" || r.post_type === "video") {
+          msg.innerText = "Message: [" + r.post_type + "]";
+        } else {
+          var text = r.post_content.length > 100 ? r.post_content.slice(0, 100) + "..." : r.post_content;
+          msg.innerText = "Message: " + text;
+        }
+        item.appendChild(msg);
+      }
+
+      box.appendChild(item);
+    }
+  }
+
   // --- WHITEBOARD LIST with live status (phone) ---
   // Rebuilds the checkbox list, keeping whatever was ticked before
   function loadTablets() {
@@ -558,12 +840,17 @@
     var k;
     for (k = 0; k < tabletRows.length; k++) {
       if (tabletRows[k].active) active[tabletRows[k].board_name] = true;
-      if (names.indexOf(tabletRows[k].board_name) === -1) names.push(tabletRows[k].board_name);
     }
     for (k = 0; k < boards.length; k++) {
       if (boards[k].name && names.indexOf(boards[k].name) === -1) names.push(boards[k].name);
     }
-    names.sort();
+    names.sort(function(a, b) {
+      if (a === "main" && b !== "main") return -1;
+      if (b === "main" && a !== "main") return 1;
+      if (a < b) return -1;
+      if (a > b) return 1;
+      return 0;
+    });
 
     box.innerHTML = "";
     if (names.length === 0) {
