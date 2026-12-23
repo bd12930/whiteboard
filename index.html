@@ -9,15 +9,27 @@
   html, body { width: 100%; height: 100%; background: #111; color: #fff; font-family: Arial, Helvetica, sans-serif; overflow: hidden; }
 
   /* Display View (Old Tablet) */
-  #display-view { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+  #display-view {
+    position: relative; width: 100%; height: 100%;
+    display: -webkit-flex; display: flex;
+    -webkit-flex-direction: column; flex-direction: column;
+    -webkit-align-items: center; align-items: center;
+    -webkit-justify-content: center; justify-content: center;
+    padding: 24px; text-align: center;
+  }
   .big-text { font-size: 8vw; font-weight: bold; line-height: 1.2; word-wrap: break-word; max-width: 100%; }
   .big-list { font-size: 4.5vw; text-align: left; line-height: 1.4; max-width: 90%; list-style-position: inside; }
   .big-list li { margin-bottom: 12px; }
   .media-fit { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 8px; }
   .yt-frame { width: 92vw; height: 72vh; border: none; border-radius: 8px; }
-  .posted-at { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 2.2vw; color: #888; }
-  .feedback-bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 24px; }
-  .vote-btn { width: auto; margin: 0; padding: 12px 22px; font-size: 3vw; }
+  .posted-at { position: absolute; top: 10px; left: 50%; -webkit-transform: translateX(-50%); transform: translateX(-50%); white-space: nowrap; font-size: 2.2vw; color: #888; }
+  .feedback-bar {
+    display: -webkit-flex; display: flex;
+    -webkit-flex-wrap: wrap; flex-wrap: wrap;
+    -webkit-justify-content: center; justify-content: center;
+    margin-top: 18px;
+  }
+  .vote-btn { width: auto; margin: 6px; padding: 12px 22px; font-size: 3vw; }
   .vote-btn:disabled { background: #555; opacity: 0.65; cursor: not-allowed; }
   .ack-msg { margin-top: 16px; font-size: 2.6vw; line-height: 1.4; max-width: 90%; white-space: pre-line; opacity: 0.92; }
   .create-board-box { width: 100%; max-width: 420px; background: #1a1a1a; border: 1px solid #333; border-radius: 12px; padding: 24px; text-align: left; }
@@ -38,15 +50,15 @@
   button:disabled { background: #555; }
   #status { margin-top: 14px; font-size: 14px; text-align: center; }
   .board-list-box { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 6px 12px; }
-  .board-check { display: flex; align-items: center; gap: 10px; padding: 8px 0; color: #fff; font-size: 16px; }
-  .board-check input[type="checkbox"] { width: 22px; height: 22px; margin: 0; }
-  .dot-on { color: #22c55e; font-size: 18px; }
-  .dot-off { color: #555; font-size: 18px; }
+  .board-check { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; padding: 8px 0; color: #fff; font-size: 16px; }
+  .board-check input[type="checkbox"] { width: 22px; height: 22px; margin: 0 10px 0 0; }
+  .dot-on { color: #22c55e; font-size: 18px; margin-right: 10px; }
+  .dot-off { color: #555; font-size: 18px; margin-right: 10px; }
   .responses-box { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 8px 12px; margin-bottom: 24px; font-size: 14px; }
   .response-row { padding: 8px 0; border-bottom: 1px solid #2b2b2b; }
   .response-row:last-child { border-bottom: none; }
-  .response-head { display: flex; justify-content: space-between; gap: 8px; font-weight: bold; }
-  .response-board { color: #60a5fa; }
+  .response-head { display: -webkit-flex; display: flex; -webkit-justify-content: space-between; justify-content: space-between; font-weight: bold; }
+  .response-board { color: #60a5fa; margin-left: 8px; }
   .response-meta { color: #aaa; font-size: 12px; margin-top: 3px; }
   .response-msg { color: #ddd; font-size: 13px; margin-top: 3px; word-break: break-word; }
 </style>
@@ -144,6 +156,9 @@
   var tabletRows = [];           // phone: latest tablet status from device_status
   var boardReady = false;        // display: true once this board exists in Supabase
   var pinPromptShown = false;    // display: true while waiting for PIN to create a new board
+  var boardInFlight = false;     // prevents overlapping polls on slow Wi-Fi / old tablets
+  var votesInFlight = false;
+  var hbInFlight = false;
 
   var COLORS = {
     black:  { bg: "#111111", fg: "#ffffff" },
@@ -159,7 +174,7 @@
     document.getElementById("post-view").style.display = "block";
     document.body.style.overflow = "auto";
     // Remember PIN on your phone browser
-    var savedPin = localStorage.getItem("wb_pin");
+    var savedPin = safeGetItem("wb_pin");
     if (savedPin) document.getElementById("pin-input").value = savedPin;
     loadTablets();
     setInterval(loadTablets, 10000);
@@ -178,22 +193,73 @@
     setInterval(heartbeat, 30000);
   }
 
+  // Safe localStorage wrappers (Safari 9 Private Mode / restricted WebViews throw)
+  function safeGetItem(key) {
+    try { return window.localStorage ? window.localStorage.getItem(key) : null; } catch (e) { return null; }
+  }
+
+  function safeSetItem(key, val) {
+    try { if (window.localStorage) window.localStorage.setItem(key, val); } catch (e) {}
+  }
+
+  // Parse ISO 8601 timestamps reliably on old WebKit (handles microseconds & +00:00)
+  function parseIsoMs(str) {
+    if (!str || typeof str !== "string") return NaN;
+    var m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|([+-])(\d{2}):?(\d{2}))?$/.exec(str);
+    if (!m) return Date.parse(str);
+    var ms = m[7] ? parseInt((m[7] + "000").slice(0, 3), 10) : 0;
+    var t = Date.UTC(
+      parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10),
+      parseInt(m[4], 10), parseInt(m[5], 10), parseInt(m[6], 10), ms
+    );
+    if (m[8] && m[8] !== "Z") {
+      var offset = (parseInt(m[10], 10) * 60 + parseInt(m[11], 10)) * 60000;
+      t += (m[9] === "+" ? -offset : offset);
+    }
+    return t;
+  }
+
+  function formatTimestamp(str) {
+    var ms = parseIsoMs(str);
+    return isNaN(ms) ? str : new Date(ms).toLocaleString();
+  }
+
+  // Explicitly tear down previous media/iframes to free RAM on old tablets
+  function clearContainer(container) {
+    var i, list;
+    list = container.getElementsByTagName("video");
+    for (i = 0; i < list.length; i++) {
+      try { list[i].pause(); list[i].src = ""; list[i].load(); } catch (e) {}
+    }
+    list = container.getElementsByTagName("iframe");
+    for (i = 0; i < list.length; i++) {
+      try { list[i].src = "about:blank"; } catch (e) {}
+    }
+    list = container.getElementsByTagName("img");
+    for (i = 0; i < list.length; i++) {
+      try { list[i].src = ""; } catch (e) {}
+    }
+    container.innerHTML = "";
+    container.removeAttribute("data-token");
+  }
+
   // Each tablet keeps a random id in localStorage so it registers under the same name
   function getDeviceId() {
-    var id = localStorage.getItem("wb_device");
+    var id = safeGetItem("wb_device");
     if (!id) {
       id = "tab-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1000000000).toString(36);
-      localStorage.setItem("wb_device", id);
+      safeSetItem("wb_device", id);
     }
     return id;
   }
 
   // Tell Supabase this tablet is alive and which whiteboard it shows
   function heartbeat() {
-    if (!boardReady) return;
+    if (!boardReady || hbInFlight) return;
+    hbInFlight = true;
     ajax("POST", SUPABASE_URL + "/rest/v1/rpc/device_heartbeat",
       { p_device: DEVICE_ID, p_board: BOARD },
-      function() {});
+      function() { hbInFlight = false; });
   }
 
   // Board names are trimmed and lower-cased. Blank means the default board "main".
@@ -229,69 +295,77 @@
 
   // --- SMALL AJAX HELPER (ES5, works on old tablets) ---
   function ajax(method, url, body, callback) {
+    var done = false;
+    function finish(err, data) {
+      if (done) return;
+      done = true;
+      xhr.onreadystatechange = null;
+      xhr.ontimeout = null;
+      callback(err, data);
+    }
     var xhr = new XMLHttpRequest();
     xhr.open(method, url, true);
+    try { xhr.timeout = 8000; } catch (e) {}
     xhr.setRequestHeader("apikey", SUPABASE_KEY);
     xhr.setRequestHeader("Authorization", "Bearer " + SUPABASE_KEY);
     if (body) xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.ontimeout = function() { finish(new Error("Request timeout"), null); };
     xhr.onreadystatechange = function() {
       if (xhr.readyState !== 4) return;
       if (xhr.status >= 200 && xhr.status < 300) {
         var data = null;
         try { data = xhr.responseText ? JSON.parse(xhr.responseText) : null; } catch (e) { data = null; }
-        callback(null, data);
+        finish(null, data);
       } else {
-        callback(new Error("Server error " + xhr.status), null);
+        finish(new Error("Server error " + xhr.status), null);
       }
     };
-    xhr.send(body ? JSON.stringify(body) : null);
+    try { xhr.send(body ? JSON.stringify(body) : null); }
+    catch (e) { finish(e, null); }
   }
 
   // --- TABLET DISPLAY LOGIC (ES5 Compatible + Memory Safe) ---
   function fetchBoard() {
-    var xhr = new XMLHttpRequest();
-    xhr.open("GET", SUPABASE_URL + "/rest/v1/board?name=eq." + encodeURIComponent(BOARD) + "&select=*", true);
-    xhr.setRequestHeader("apikey", SUPABASE_KEY);
-    xhr.setRequestHeader("Authorization", "Bearer " + SUPABASE_KEY);
-    xhr.onreadystatechange = function() {
-      if (xhr.readyState === 4 && xhr.status === 200) {
-        var data = JSON.parse(xhr.responseText);
-        if (!data || data.length === 0) {
-          if (!pinPromptShown) {
-            boardReady = false;
-            currentPost = null;
-            lastUpdated = "";
-            waitLevel = 0;
-            applyColor("black", null);
-            showCreateBoardPrompt();
-          }
-          return;
+    if (boardInFlight) return;
+    boardInFlight = true;
+    var url = SUPABASE_URL + "/rest/v1/board?name=eq." + encodeURIComponent(BOARD) + "&select=*";
+    ajax("GET", url, null, function(err, data) {
+      boardInFlight = false;
+      if (err || !data) return;
+      if (data.length === 0) {
+        if (!pinPromptShown) {
+          boardReady = false;
+          currentPost = null;
+          lastUpdated = "";
+          waitLevel = 0;
+          applyColor("black", null);
+          showCreateBoardPrompt();
         }
-        var row = data[0];
-        if (!boardReady) {
-          boardReady = true;
-          pinPromptShown = false;
-          heartbeat();
-        }
-
-        // New post: redraw and chime (but not on the first load)
-        if (row.updated_at !== lastUpdated) {
-          var isNewPost = lastUpdated !== "";
-          lastUpdated = row.updated_at;
-          renderBoard(row.type, row.content, row.updated_at, row.color, row.options, row.text_color);
-          if (isNewPost) playChime();
-        }
-
-        // Beep requested from the phone (does not change the post)
-        var beepAt = row.beep_at || null;
-        if (beepReady && beepAt !== lastBeep) playBeepRepeat();
-        lastBeep = beepAt;
-        beepReady = true;
-
-        if (currentPost) fetchVotes();
+        return;
       }
-    };
-    xhr.send();
+      var row = data[0];
+      if (!boardReady) {
+        boardReady = true;
+        pinPromptShown = false;
+        heartbeat();
+      }
+
+      // New post: redraw and chime (but not on the first load)
+      if (row.updated_at !== lastUpdated) {
+        var isNewPost = lastUpdated !== "";
+        lastUpdated = row.updated_at;
+        renderBoard(row.type, row.content, row.updated_at, row.color, row.options, row.text_color);
+        if (isNewPost) playChime();
+      }
+
+      // Beep requested from the phone (does not change the post)
+      var beepAt = row.beep_at || null;
+      if (beepReady && beepAt !== lastBeep) playBeepRepeat();
+      lastBeep = beepAt;
+      beepReady = true;
+
+      if (currentPost) fetchVotes();
+    });
   }
 
   // Require the secret PIN before creating a new whiteboard (copy/paste disabled)
@@ -304,10 +378,7 @@
 
   function showCreateBoardPrompt() {
     var container = document.getElementById("display-view");
-    var oldVideo = container.querySelector("video");
-    if (oldVideo) { oldVideo.pause(); oldVideo.src = ""; oldVideo.load(); }
-    container.innerHTML = "";
-    container.removeAttribute("data-token");
+    clearContainer(container);
     pinPromptShown = true;
 
     var box = document.createElement("div");
@@ -329,6 +400,8 @@
     pinInput.type = "password";
     pinInput.setAttribute("inputmode", "numeric");
     pinInput.setAttribute("autocomplete", "off");
+    pinInput.setAttribute("autocorrect", "off");
+    pinInput.setAttribute("autocapitalize", "off");
     pinInput.placeholder = "Enter PIN";
     pinInput.onpaste = blockEvent;
     pinInput.oncopy = blockEvent;
@@ -444,9 +517,10 @@
   // QR code of a web address. "center" = large, middle of the screen. "corner" = small, bottom left.
   function addQr(container, url, where) {
     var box = document.createElement("div");
-    var size = where === "center" ? 360 : 130;
+    var minSide = Math.min(window.innerWidth || 768, window.innerHeight || 768);
+    var size = where === "center" ? Math.min(360, Math.max(180, Math.floor(minSide * 0.58))) : 130;
     var pos = where === "center"
-      ? "left:50%;top:50%;transform:translate(-50%,-50%);"
+      ? "left:50%;top:50%;-webkit-transform:translate(-50%,-50%);transform:translate(-50%,-50%);"
       : "left:12px;bottom:12px;";
     box.style.cssText = "position:absolute;" + pos + "background:#fff;padding:" + (where === "center" ? 16 : 6) + "px;border-radius:10px;text-align:center;z-index:5;";
     var img = document.createElement("img");
@@ -469,11 +543,8 @@
     waitLevel = 0;
     applyColor(color, textColor);
 
-    // Explicitly unload previous media to protect old tablet RAM
-    var oldVideo = container.querySelector("video");
-    if (oldVideo) { oldVideo.pause(); oldVideo.src = ""; oldVideo.load(); }
-    container.innerHTML = "";
-    container.removeAttribute("data-token"); // cancels any website check still waiting from an earlier post
+    // Explicitly unload previous media/iframes to protect old tablet RAM
+    clearContainer(container);
 
     if (type === "text") {
       var div = document.createElement("div");
@@ -508,6 +579,7 @@
       vid.loop = true;
       vid.muted = true;
       vid.setAttribute("playsinline", "true");
+      vid.setAttribute("webkit-playsinline", "true");
       container.appendChild(vid);
     }
     else if (type === "website") {
@@ -520,7 +592,7 @@
       checkEmbeddable(url, function(ok) {
         if (container.getAttribute("data-token") !== token) return; // a newer post has arrived
         if (!ok) return; // site refuses: keep the centre QR code only
-        container.innerHTML = "";
+        clearContainer(container);
         var web = document.createElement("iframe");
         web.className = "yt-frame";
         web.src = url;
@@ -541,7 +613,7 @@
     if (updatedAt && !(type === "text" && content === "")) {
       var stamp = document.createElement("div");
       stamp.className = "posted-at";
-      stamp.innerText = "Posted: " + new Date(updatedAt).toLocaleString();
+      stamp.innerText = "Posted: " + formatTimestamp(updatedAt);
       container.appendChild(stamp);
     }
 
@@ -570,7 +642,7 @@
       b.innerText = label;
       b.onclick = function() { castVote(label); };
       bar.appendChild(b);
-      buttons.push({ label: label, el: b });
+      buttons.push({ label: label, el: b, lastText: label });
     });
     var container = document.getElementById("display-view");
     container.appendChild(bar);
@@ -588,7 +660,9 @@
       beeps: 0,
       submitting: false,
       lastVote: null,
-      lastError: ""
+      lastError: "",
+      lastLocked: null,
+      lastAckText: ""
     };
     fetchVotes();
   }
@@ -613,20 +687,28 @@
     var post = currentPost;
     var remaining = cooldownRemaining(post);
     var locked = post.submitting || remaining > 0;
-    for (var i = 0; i < post.buttons.length; i++) {
-      post.buttons[i].el.disabled = locked;
+    if (post.lastLocked !== locked) {
+      post.lastLocked = locked;
+      for (var i = 0; i < post.buttons.length; i++) {
+        post.buttons[i].el.disabled = locked;
+      }
     }
 
+    var text = "";
     if (post.submitting) {
-      post.ackEl.innerText = "Sending response...";
+      text = "Sending response...";
     } else if (post.lastVote && remaining > 0) {
-      post.ackEl.innerText = "Response acknowledged: \"" + post.lastVote.choice + "\"\nYou can change or send another response in " + formatCountdown(remaining) + ".";
+      text = "Response acknowledged: \"" + post.lastVote.choice + "\"\nYou can change or send another response in " + formatCountdown(remaining) + ".";
     } else if (post.lastVote) {
-      var msg = "Last response acknowledged: \"" + post.lastVote.choice + "\".\nYou can change or send another response now.";
-      if (post.lastError) msg += "\n" + post.lastError;
-      post.ackEl.innerText = msg;
+      text = "Last response acknowledged: \"" + post.lastVote.choice + "\".\nYou can change or send another response now.";
+      if (post.lastError) text += "\n" + post.lastError;
     } else {
-      post.ackEl.innerText = post.lastError || "";
+      text = post.lastError || "";
+    }
+
+    if (post.lastAckText !== text) {
+      post.lastAckText = text;
+      post.ackEl.innerText = text;
     }
   }
 
@@ -665,25 +747,31 @@
   }
 
   function fetchVotes() {
-    if (!currentPost) return;
+    if (!currentPost || votesInFlight) return;
+    votesInFlight = true;
     var post = currentPost;
     var url = SUPABASE_URL + "/rest/v1/board_votes?select=choice,created_at"
       + "&post_at=eq." + encodeURIComponent(post.at)
       + "&board_name=eq." + encodeURIComponent(BOARD)
       + "&order=created_at.asc";
     ajax("GET", url, null, function(err, rows) {
+      votesInFlight = false;
       if (err || !rows || currentPost !== post) return;
       var counts = {};
       for (var i = 0; i < rows.length; i++) {
         counts[rows[i].choice] = (counts[rows[i].choice] || 0) + 1;
       }
       post.buttons.forEach(function(b) {
-        b.el.innerText = b.label + " (" + (counts[b.label] || 0) + ")";
+        var nextText = b.label + " (" + (counts[b.label] || 0) + ")";
+        if (b.lastText !== nextText) {
+          b.lastText = nextText;
+          b.el.innerText = nextText;
+        }
       });
       // Any reply stops the reminders and restores the post's own color
       if (rows.length > 0) {
         var latest = rows[rows.length - 1];
-        var atMs = latest.created_at ? Date.parse(latest.created_at) : 0;
+        var atMs = latest.created_at ? parseIsoMs(latest.created_at) : 0;
         if (atMs && !isNaN(atMs)) {
           post.lastVote = { choice: latest.choice, atMs: atMs };
           post.lastError = "";
@@ -707,11 +795,11 @@
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     if (!audioCtx) audioCtx = new AC();
-    if (audioCtx.state === "suspended") audioCtx.resume();
+    if (audioCtx.state === "suspended" && audioCtx.resume) audioCtx.resume();
   }
 
   function playChime() {
-    if (!audioCtx || audioCtx.state !== "running") return;
+    if (!audioCtx || (audioCtx.state && audioCtx.state !== "running")) return;
     var t = audioCtx.currentTime;
     [660, 880].forEach(function(freq, i) {
       var start = t + i * 0.25;
@@ -730,7 +818,7 @@
 
   // Beep from the phone's "Beep Display" button: short tone repeated 5 times
   function playBeepRepeat() {
-    if (!audioCtx || audioCtx.state !== "running") return;
+    if (!audioCtx || (audioCtx.state && audioCtx.state !== "running")) return;
     var t = audioCtx.currentTime;
     for (var i = 0; i < 5; i++) {
       var start = t + i * 0.5;
@@ -791,8 +879,8 @@
 
       var meta = document.createElement("div");
       meta.className = "response-meta";
-      var when = r.created_at ? new Date(r.created_at).toLocaleString() : "unknown time";
-      var posted = r.post_at ? new Date(r.post_at).toLocaleString() : "";
+      var when = r.created_at ? formatTimestamp(r.created_at) : "unknown time";
+      var posted = r.post_at ? formatTimestamp(r.post_at) : "";
       meta.innerText = "Responded: " + when + (posted ? "  |  Post: " + posted : "");
       item.appendChild(meta);
 
@@ -929,7 +1017,7 @@
       return;
     }
 
-    localStorage.setItem("wb_pin", pin);
+    safeSetItem("wb_pin", pin);
     btn.disabled = true;
     setStatus("Updating...", false);
 
@@ -942,25 +1030,23 @@
       }
       var file = fileInput.files[0];
       var fileName = Date.now() + "_" + file.name.replace(/[^a-zA-Z0-9.]/g, "_");
-
-      fetch(SUPABASE_URL + "/storage/v1/object/media/" + fileName, {
-        method: "POST",
-        headers: {
-          "apikey": SUPABASE_KEY,
-          "Authorization": "Bearer " + SUPABASE_KEY,
-          "Content-Type": file.type
-        },
-        body: file
-      })
-      .then(function(res) {
-        if (!res.ok) throw new Error("Upload failed");
-        var publicUrl = SUPABASE_URL + "/storage/v1/object/public/media/" + fileName;
-        return saveToTable(pin, type, publicUrl, color, options);
-      })
-      .catch(function(err) {
-        setStatus("Error: " + err.message, true);
-        resetButtons();
-      });
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", SUPABASE_URL + "/storage/v1/object/media/" + fileName, true);
+      xhr.setRequestHeader("apikey", SUPABASE_KEY);
+      xhr.setRequestHeader("Authorization", "Bearer " + SUPABASE_KEY);
+      if (file.type) xhr.setRequestHeader("Content-Type", file.type);
+      xhr.onreadystatechange = function() {
+        if (xhr.readyState !== 4) return;
+        xhr.onreadystatechange = null;
+        if (xhr.status >= 200 && xhr.status < 300) {
+          var publicUrl = SUPABASE_URL + "/storage/v1/object/public/media/" + fileName;
+          saveToTable(pin, type, publicUrl, color, options);
+        } else {
+          setStatus("Error: Upload failed", true);
+          resetButtons();
+        }
+      };
+      xhr.send(file);
     } else {
       var textVal = document.getElementById("content-text").value.trim();
       if (!textVal) {
@@ -980,7 +1066,7 @@
     }
     if (!confirm("Clear the whiteboard for everyone?")) return;
 
-    localStorage.setItem("wb_pin", pin);
+    safeSetItem("wb_pin", pin);
     document.getElementById("clear-btn").disabled = true;
     setStatus("Clearing...", false);
     var color = document.getElementById("color-select").value;
@@ -994,7 +1080,7 @@
       return;
     }
 
-    localStorage.setItem("wb_pin", pin);
+    safeSetItem("wb_pin", pin);
     document.getElementById("beep-btn").disabled = true;
     setStatus("Beeping...", false);
 
@@ -1022,14 +1108,14 @@
       return;
     }
 
-    localStorage.setItem("wb_pin", pin);
+    safeSetItem("wb_pin", pin);
     document.getElementById("detect-btn").disabled = true;
     setStatus("Detecting...", false);
 
     var color = document.getElementById("color-select").value;
     var textColor = document.getElementById("text-color-select").value || null;
-    Promise.all(boards.map(function(board) {
-      return rpcCall("post_board", {
+    callRpcMany("post_board", boards, function(board) {
+      return {
         pin_input: pin,
         board_name: board,
         new_type: "text",
@@ -1037,19 +1123,16 @@
         new_color: color,
         new_text_color: textColor,
         new_options: null
-      });
-    }))
-    .then(function(results) {
-      if (results.every(function(r) { return r === true; })) {
+      };
+    }, function(err, results) {
+      if (err) {
+        setStatus("Error: " + err.message, true);
+      } else if (results.every(function(r) { return r === true; })) {
         setStatus("Detected: " + boards.join(", "), false);
         loadTablets();
       } else {
         setStatus("Wrong PIN!", true);
       }
-      resetButtons();
-    })
-    .catch(function(err) {
-      setStatus("Error: " + err.message, true);
       resetButtons();
     });
   }
@@ -1063,29 +1146,26 @@
     }
     if (!confirm("Delete all whiteboards with no tablet seen in the last 24 hours? This cannot be undone.")) return;
 
-    localStorage.setItem("wb_pin", pin);
+    safeSetItem("wb_pin", pin);
     document.getElementById("cleanup-btn").disabled = true;
     setStatus("Deleting...", false);
 
-    rpcCall("delete_inactive_boards", { pin_input: pin })
-    .then(function(count) {
-      if (count === -1) {
+    rpcCall("delete_inactive_boards", { pin_input: pin }, function(err, count) {
+      if (err) {
+        setStatus("Error: " + err.message, true);
+      } else if (count === -1) {
         setStatus("Wrong PIN!", true);
       } else {
         setStatus("Deleted " + count + " inactive whiteboard" + (count === 1 ? "" : "s") + ".", false);
         loadTablets();
       }
       resetButtons();
-    })
-    .catch(function(err) {
-      setStatus("Error: " + err.message, true);
-      resetButtons();
     });
   }
 
   function saveToTable(pin, type, content, color, options, successMsg) {
     var textColor = document.getElementById("text-color-select").value || null;
-    return sendAndReport("post_board", function(board) {
+    sendAndReport("post_board", function(board) {
       return {
         pin_input: pin,
         board_name: board,
@@ -1098,41 +1178,42 @@
     }, successMsg);
   }
 
-  // One RPC call to the server; resolves with the parsed JSON result
-  function rpcCall(fn, body) {
-    return fetch(SUPABASE_URL + "/rest/v1/rpc/" + fn, {
-      method: "POST",
-      headers: {
-        "apikey": SUPABASE_KEY,
-        "Authorization": "Bearer " + SUPABASE_KEY,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(body)
-    })
-    .then(function(res) {
-      if (!res.ok) throw new Error("Server error " + res.status);
-      return res.json();
-    });
+  // One RPC call to the server (ES5 / XHR, no fetch or Promise needed)
+  function rpcCall(fn, body, callback) {
+    ajax("POST", SUPABASE_URL + "/rest/v1/rpc/" + fn, body, callback);
+  }
+
+  // Run the same RPC across multiple boards without requiring Promise.all
+  function callRpcMany(fn, boards, makeBody, callback) {
+    var results = new Array(boards.length);
+    var remaining = boards.length;
+    var failed = false;
+    if (remaining === 0) { callback(null, []); return; }
+    for (var i = 0; i < boards.length; i++) {
+      (function(idx) {
+        rpcCall(fn, makeBody(boards[idx]), function(err, data) {
+          if (failed) return;
+          if (err) { failed = true; callback(err, null); return; }
+          results[idx] = data;
+          remaining--;
+          if (remaining === 0) callback(null, results);
+        });
+      })(i);
+    }
   }
 
   // Sends the same action to every target board; ok only if every board accepted it
   function sendAndReport(fn, makeBody, successMsg) {
     var boards = targetBoards();
-    return Promise.all(boards.map(function(board) {
-      return rpcCall(fn, makeBody(board));
-    }))
-    .then(function(results) {
-      var allOk = results.every(function(r) { return r === true; });
-      if (allOk) {
+    callRpcMany(fn, boards, makeBody, function(err, results) {
+      if (err) {
+        setStatus("Error: " + err.message, true);
+      } else if (results.every(function(r) { return r === true; })) {
         var where = selectedBoards().length > 1 ? " (" + boards.join(", ") + ")" : "";
         setStatus((successMsg || "Whiteboard updated!") + where, false);
       } else {
         setStatus("Wrong PIN!", true);
       }
-      resetButtons();
-    })
-    .catch(function(err) {
-      setStatus("Error: " + err.message, true);
       resetButtons();
     });
   }
