@@ -16,7 +16,24 @@
     -webkit-align-items: center; align-items: center;
     -webkit-justify-content: center; justify-content: center;
     padding: 24px; text-align: center;
+    border: 10px solid transparent;
   }
+  #display-view.attn-yellow { border-color: #facc15; }
+  #display-view.attn-red { border-color: #dc2626; }
+  #display-view.attn-white { border-color: #ffffff; }
+  .attn-banner {
+    display: none;
+    margin-top: 18px;
+    padding: 8px 18px;
+    border-radius: 999px;
+    font-size: 2.6vw;
+    font-weight: bold;
+    letter-spacing: 1px;
+    background: #facc15;
+    color: #111111;
+  }
+  .attn-banner.attn-alt { background: #dc2626; color: #ffffff; }
+  .attn-banner.attn-invert { background: #ffffff; color: #111111; }
   .big-text { font-size: 8vw; font-weight: bold; line-height: 1.2; word-wrap: break-word; max-width: 100%; }
   .big-list { font-size: 4.5vw; text-align: left; line-height: 1.4; max-width: 90%; list-style-position: inside; }
   .big-list li { margin-bottom: 12px; }
@@ -378,6 +395,7 @@
 
   function showCreateBoardPrompt() {
     var container = document.getElementById("display-view");
+    clearAttention();
     clearContainer(container);
     pinPromptShown = true;
 
@@ -489,17 +507,74 @@
     document.body.style.color = fg;
   }
 
-  // Every minute without a reply: 5 beeps. 3 min: yellow. 5 min: red and beeping stops.
+  var BASE_TITLE = "Mini Whiteboard";
+  var attnOn = false;
+
+  // Remove flashing border, banner, and title blink once replied or no response needed
+  function clearAttention() {
+    attnOn = false;
+    var view = document.getElementById("display-view");
+    if (view && view.className) view.className = "";
+    if (document.title !== BASE_TITLE) document.title = BASE_TITLE;
+    if (currentPost && currentPost.attnEl) {
+      currentPost.attnEl.style.display = "none";
+      currentPost.attnEl.className = "attn-banner";
+    }
+  }
+
+  // Toggle lightweight visual attention cues every second while awaiting a reply
+  function updateAttention(elapsedSec) {
+    if (!currentPost || currentPost.responded || !currentPost.votesLoaded) {
+      clearAttention();
+      return;
+    }
+    attnOn = !attnOn;
+    var view = document.getElementById("display-view");
+    var borderCls = "";
+    if (attnOn) {
+      if (waitLevel === 2) borderCls = "attn-white";
+      else if (waitLevel === 1) borderCls = "attn-red";
+      else borderCls = (shownColor === "yellow") ? "attn-red" : "attn-yellow";
+    }
+    if (view.className !== borderCls) view.className = borderCls;
+
+    var title = attnOn ? "! RESPONSE REQUIRED !" : BASE_TITLE;
+    if (document.title !== title) document.title = title;
+
+    var el = currentPost.attnEl;
+    if (el) {
+      if (el.style.display !== "inline-block") el.style.display = "inline-block";
+      var bannerCls = "attn-banner";
+      if (waitLevel === 2) bannerCls += attnOn ? " attn-invert" : "";
+      else if (waitLevel === 1) bannerCls += attnOn ? " attn-alt" : " attn-invert";
+      else if (attnOn) bannerCls += " attn-alt";
+      if (el.className !== bannerCls) el.className = bannerCls;
+      var txt = "RESPONSE REQUIRED (" + formatCountdown(elapsedSec * 1000) + ")";
+      if (currentPost.lastAttnText !== txt) {
+        currentPost.lastAttnText = txt;
+        el.innerText = txt;
+      }
+    }
+  }
+
+  // Attention cues + every minute without a reply: 5 beeps. 3 min: yellow. 5 min: red (keeps flashing border).
   function checkWaiting() {
-    if (!currentPost) return;
+    if (!currentPost) {
+      clearAttention();
+      return;
+    }
     updateAckUI();
-    if (currentPost.responded) return;
+    if (currentPost.responded || !currentPost.votesLoaded) {
+      clearAttention();
+      return;
+    }
     var elapsed = (Date.now() - currentPost.seenAt) / 1000;
     var level = elapsed >= 300 ? 2 : (elapsed >= 180 ? 1 : 0);
     if (level !== waitLevel) {
       waitLevel = level;
       paintBackground();
     }
+    updateAttention(elapsed);
     var minute = Math.floor(elapsed / 60);
     if (elapsed < 300 && minute >= 1 && minute > currentPost.beeps) {
       currentPost.beeps = minute;
@@ -623,6 +698,7 @@
   // --- FEEDBACK BUTTONS ---
   function renderFeedback(updatedAt, options) {
     currentPost = null;
+    clearAttention();
     if (!updatedAt || !options) return;
 
     var labels = [];
@@ -632,6 +708,11 @@
       if (label !== "") labels.push(label);
     }
     if (labels.length === 0) return;
+
+    var container = document.getElementById("display-view");
+    var attnEl = document.createElement("div");
+    attnEl.className = "attn-banner";
+    container.appendChild(attnEl);
 
     var bar = document.createElement("div");
     bar.className = "feedback-bar";
@@ -644,7 +725,6 @@
       bar.appendChild(b);
       buttons.push({ label: label, el: b, lastText: label });
     });
-    var container = document.getElementById("display-view");
     container.appendChild(bar);
 
     var ackEl = document.createElement("div");
@@ -654,15 +734,18 @@
     currentPost = {
       at: updatedAt,
       buttons: buttons,
+      attnEl: attnEl,
       ackEl: ackEl,
       seenAt: Date.now(),
+      votesLoaded: false,
       responded: false,
       beeps: 0,
       submitting: false,
       lastVote: null,
       lastError: "",
       lastLocked: null,
-      lastAckText: ""
+      lastAckText: "",
+      lastAttnText: ""
     };
     fetchVotes();
   }
@@ -734,6 +817,7 @@
         if (ok === true) {
           post.lastVote = { choice: choice, atMs: Date.now() };
           post.responded = true;
+          clearAttention();
           if (waitLevel !== 0) {
             waitLevel = 0;
             paintBackground();
@@ -756,7 +840,12 @@
       + "&order=created_at.asc";
     ajax("GET", url, null, function(err, rows) {
       votesInFlight = false;
-      if (err || !rows || currentPost !== post) return;
+      if (currentPost !== post) return;
+      if (err || !rows) {
+        post.votesLoaded = true;
+        return;
+      }
+      post.votesLoaded = true;
       var counts = {};
       for (var i = 0; i < rows.length; i++) {
         counts[rows[i].choice] = (counts[rows[i].choice] || 0) + 1;
@@ -778,6 +867,7 @@
         }
         if (!post.responded) {
           post.responded = true;
+          clearAttention();
           if (waitLevel !== 0) {
             waitLevel = 0;
             paintBackground();
