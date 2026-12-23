@@ -167,7 +167,6 @@
   var shownText = null;     // post's own text color (null = auto)
   var waitLevel = 0;        // 0 = normal, 1 = yellow (3 min no reply), 2 = red (5 min no reply)
   var isPostMode = /[?&]post=1(&|$)/.test(window.location.search);
-  var DEFAULT_BOARD = "main"; // used when no board is ticked on the phone
   var BOARD = boardFromUrl(); // display: which whiteboard this tablet shows (?board=Stephen)
   var DEVICE_ID = getDeviceId(); // this tablet's id, kept in localStorage
   var tabletRows = [];           // phone: latest tablet status from device_status
@@ -201,13 +200,17 @@
     // Browsers only allow sound after a tap, so unlock audio on the first touch/click
     document.addEventListener("touchstart", unlockAudio);
     document.addEventListener("click", unlockAudio);
-    // Poll every 3 seconds on the old tablet
-    fetchBoard();
-    setInterval(fetchBoard, 3000);
-    // Check every second for "no response" reminders (beeps and color changes)
-    setInterval(checkWaiting, 1000);
-    // Keep this tablet marked as active once the whiteboard exists
-    setInterval(heartbeat, 30000);
+    if (!BOARD) {
+      showMissingBoardPrompt();
+    } else {
+      // Poll every 3 seconds on the old tablet
+      fetchBoard();
+      setInterval(fetchBoard, 3000);
+      // Check every second for "no response" reminders (beeps and color changes)
+      setInterval(checkWaiting, 1000);
+      // Keep this tablet marked as active once the whiteboard exists
+      setInterval(heartbeat, 30000);
+    }
   }
 
   // Safe localStorage wrappers (Safari 9 Private Mode / restricted WebViews throw)
@@ -272,17 +275,16 @@
 
   // Tell Supabase this tablet is alive and which whiteboard it shows
   function heartbeat() {
-    if (!boardReady || hbInFlight) return;
+    if (!BOARD || !boardReady || hbInFlight) return;
     hbInFlight = true;
     ajax("POST", SUPABASE_URL + "/rest/v1/rpc/device_heartbeat",
       { p_device: DEVICE_ID, p_board: BOARD },
       function() { hbInFlight = false; });
   }
 
-  // Board names are trimmed and lower-cased. Blank means the default board "main".
+  // Board names are trimmed and lower-cased. Empty means no whiteboard name was provided.
   function cleanBoardName(name) {
-    var n = (name || "").trim().toLowerCase();
-    return n || "main";
+    return (name || "").trim().toLowerCase();
   }
 
   function boardFromUrl() {
@@ -343,7 +345,7 @@
 
   // --- TABLET DISPLAY LOGIC (ES5 Compatible + Memory Safe) ---
   function fetchBoard() {
-    if (boardInFlight) return;
+    if (!BOARD || boardInFlight) return;
     boardInFlight = true;
     var url = SUPABASE_URL + "/rest/v1/board?name=eq." + encodeURIComponent(BOARD) + "&select=*";
     ajax("GET", url, null, function(err, data) {
@@ -391,6 +393,61 @@
     if (e && e.preventDefault) e.preventDefault();
     if (e) e.returnValue = false;
     return false;
+  }
+
+  function showMissingBoardPrompt() {
+    var container = document.getElementById("display-view");
+    clearAttention();
+    clearContainer(container);
+
+    var box = document.createElement("div");
+    box.className = "create-board-box";
+
+    var title = document.createElement("h2");
+    title.innerText = "Whiteboard Name Required";
+    box.appendChild(title);
+
+    var hint = document.createElement("p");
+    hint.innerText = "Every whiteboard must have a name. Enter one below or open this page with ?board=<name>.";
+    box.appendChild(hint);
+
+    var nameLabel = document.createElement("label");
+    nameLabel.innerText = "Whiteboard Name";
+    box.appendChild(nameLabel);
+
+    var nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.setAttribute("autocomplete", "off");
+    nameInput.placeholder = "e.g. kitchen";
+    box.appendChild(nameInput);
+
+    var btn = document.createElement("button");
+    btn.innerText = "Open Whiteboard";
+    box.appendChild(btn);
+
+    var statusEl = document.createElement("div");
+    statusEl.className = "create-board-status";
+    box.appendChild(statusEl);
+
+    function go() {
+      var name = cleanBoardName(nameInput.value);
+      if (!name) {
+        statusEl.style.color = "#f87171";
+        statusEl.innerText = "Please enter a whiteboard name.";
+        return;
+      }
+      window.location.href = window.location.pathname + "?board=" + encodeURIComponent(name);
+    }
+
+    btn.onclick = go;
+    nameInput.onkeydown = function(e) {
+      e = e || window.event;
+      var key = (e.key || "").toLowerCase();
+      var code = e.keyCode || e.which;
+      if (key === "enter" || code === 13) go();
+    };
+
+    container.appendChild(box);
   }
 
   function showCreateBoardPrompt() {
@@ -1023,8 +1080,6 @@
       if (boards[k].name && names.indexOf(boards[k].name) === -1) names.push(boards[k].name);
     }
     names.sort(function(a, b) {
-      if (a === "main" && b !== "main") return -1;
-      if (b === "main" && a !== "main") return 1;
       if (a < b) return -1;
       if (a > b) return 1;
       return 0;
@@ -1064,10 +1119,9 @@
     return names;
   }
 
-  // Boards to send to: the ticked boards, or the name box if none is ticked
+  // Boards to send to: only the ticked whiteboards (no default board)
   function targetBoards() {
-    var names = selectedBoards();
-    return names.length ? names : [DEFAULT_BOARD];
+    return selectedBoards();
   }
 
   // --- MOBILE UPLOAD LOGIC ---
@@ -1104,6 +1158,10 @@
 
     if (!pin) {
       setStatus("Please enter your PIN.", true);
+      return;
+    }
+    if (selectedBoards().length === 0) {
+      setStatus("Please select at least one whiteboard.", true);
       return;
     }
 
@@ -1154,6 +1212,10 @@
       setStatus("Please enter your PIN.", true);
       return;
     }
+    if (selectedBoards().length === 0) {
+      setStatus("Please select at least one whiteboard.", true);
+      return;
+    }
     if (!confirm("Clear the whiteboard for everyone?")) return;
 
     safeSetItem("wb_pin", pin);
@@ -1167,6 +1229,10 @@
     var pin = document.getElementById("pin-input").value.trim();
     if (!pin) {
       setStatus("Please enter your PIN.", true);
+      return;
+    }
+    if (selectedBoards().length === 0) {
+      setStatus("Please select at least one whiteboard.", true);
       return;
     }
 
@@ -1227,7 +1293,7 @@
     });
   }
 
-  // Deletes every whiteboard (except "main") with no tablet seen in the last 24 hours
+  // Deletes every whiteboard with no tablet seen in the last 24 hours
   function deleteInactive() {
     var pin = document.getElementById("pin-input").value.trim();
     if (!pin) {
@@ -1295,6 +1361,11 @@
   // Sends the same action to every target board; ok only if every board accepted it
   function sendAndReport(fn, makeBody, successMsg) {
     var boards = targetBoards();
+    if (boards.length === 0) {
+      setStatus("Please select at least one whiteboard.", true);
+      resetButtons();
+      return;
+    }
     callRpcMany(fn, boards, makeBody, function(err, results) {
       if (err) {
         setStatus("Error: " + err.message, true);
